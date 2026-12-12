@@ -1,0 +1,44 @@
+## Interface: 16001
+## AllowLoadGameType: camelot
+## ExcludeLoadGameType: standard, classic
+## Title: Nem: Healer Alerts
+## Notes: Healer alerts for procs, cooldowns, and missing buffs. Part of the Nem suite.
+## IconTexture: Interface\AddOns\NemHealerAlerts\Media\logo
+## Author: Nemreaper
+## Version: 12.1.22
+## SavedVariables: NemHealerAlertsSV, NemDiagnosticsDB
+## X-License: MIT
+
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibSharedMedia-3.0\LibSharedMedia-3.0.lua
+Libs\LibSerialize\LibSerialize.lua
+Libs\LibDeflate\LibDeflate.lua
+
+Locales\Locale.lua
+Locales\enUS.lua
+Locales\deDE.lua
+Locales\esES.lua
+Locales\esMX.lua
+Locales\frFR.lua
+Locales\itIT.lua
+Locales\koKR.lua
+Locales\ptBR.lua
+Locales\ruRU.lua
+Locales\zhCN.lua
+Locales\zhTW.lua
+
+NemFramework.lua
+NemDiagnostics.lua
+
+NemVoiceDurations.lua
+NemHealerAlerts.lua
+NemSpecHelpers.lua
+
+Forever\ForeverGate.lua
+Forever\ForeverHealer.lua
+Forever\ForeverVoices.lua
+Forever\Specs\Druid.lua
+Forever\Specs\Paladin.lua
+Forever\Specs\Priest.lua
+Forever\Specs\Shaman.lua
