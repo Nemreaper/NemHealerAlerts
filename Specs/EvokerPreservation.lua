@@ -479,7 +479,7 @@ function EvokerPres:OnEvent(db, event, ...)
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, _, spellID = ...
         if not issecretvalue(unit) and unit ~= "player" then return true, true end
-        if unit ~= "player" or issecretvalue(spellID) then return true end
+        if issecretvalue(unit) or issecretvalue(spellID) then return true end
         local tracker
         if spellID == state.taSpellID then
             tracker = cooldowns.ta

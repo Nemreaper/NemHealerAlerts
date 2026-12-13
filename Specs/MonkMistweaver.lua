@@ -316,9 +316,9 @@ function MonkMW:OnEvent(db, event, ...)
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, _, spellID = ...
         if not issecretvalue(unit) and unit ~= "player" then return true, true end
+        if issecretvalue(unit) or issecretvalue(spellID) then return true end
         -- The client can report the base or replacement ID for the shared kick cooldown.
-        if unit == "player" and not issecretvalue(spellID)
-           and (spellID == RISING_SUN_KICK_ID or spellID == RUSHING_WIND_KICK_ID) then
+        if spellID == RISING_SUN_KICK_ID or spellID == RUSHING_WIND_KICK_ID then
             NHA.CooldownTracker:Arm(cooldowns.kick)
             -- The real length only lands once the engine commits it, a frame or so later.
             NHA.DeferForModule(self, "kick-commit", 0.1, function()
@@ -327,13 +327,11 @@ function MonkMW:OnEvent(db, event, ...)
             end)
             NHA.ScheduleEvaluate()
         end
-        if unit == "player" and not issecretvalue(spellID)
-           and spellID == RENEWING_MIST_CAST_ID then
+        if spellID == RENEWING_MIST_CAST_ID then
             NHA.CooldownTracker:Arm(cooldowns.rmcap)
             NHA.ScheduleEvaluate()
         end
-        if unit == "player" and not issecretvalue(spellID)
-           and spellID == THUNDER_FOCUS_TEA_ID then
+        if spellID == THUNDER_FOCUS_TEA_ID then
             local now   = GetTime()
             local cdDur = GetTFTCooldownDuration()
             if state.tftLogEnabled then

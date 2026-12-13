@@ -169,7 +169,8 @@ function ShamanResto:OnEvent(db, event, ...)
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, _, spellID = ...
         if not issecretvalue(unit) and unit ~= "player" then return true, true end
-        if unit == "player" and not issecretvalue(spellID) then
+        if issecretvalue(unit) or issecretvalue(spellID) then return true end
+        if unit == "player" then
             local matchedKey
             for key, tracker in pairs(state.cooldowns) do
                 if spellID == tracker.spellID or ((key == "hr" or key == "st") and (spellID == HEALING_RAIN_ID or spellID == SURGING_TOTEM_ID)) then

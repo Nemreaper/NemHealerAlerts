@@ -29,6 +29,8 @@ local function ReadNode(nodeID)
     if configID == nil then return nil end
     local okNode, node = pcall(C_Traits.GetNodeInfo, configID, nodeID)
     if not okNode or issecretvalue(node) or type(node) ~= "table" then return nil end
+    -- The client answers a moved, foreign, or unloaded node with a zeroed struct.
+    if Number(Field(node, "ID")) ~= nodeID then return nil end
     return node
 end
 

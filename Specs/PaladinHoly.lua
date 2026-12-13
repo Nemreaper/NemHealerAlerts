@@ -562,6 +562,9 @@ function PaladinHoly:ClearAllState()
     state.prismActive         = false
     state.prismWasActive      = false
     state.prismLastCastAt     = nil
+    if not NHA.CooldownTracker.preserveTrackers then
+        state.prismAudioArmed = true
+    end
 
     state.tollActive          = false
     state.tollWasActive       = false
@@ -921,6 +924,7 @@ function PaladinHoly:OnEvent(db, event, ...)
             end
             NHA.CooldownTracker:Arm(cooldowns.judgment)
             NHA.DeferForModule(self, "judgment-settle", HOLY_SHOCK_SETTLE_DELAY + 0.01, function()
+                NHA.CooldownTracker:RefreshCooldown(cooldowns.judgment)
                 NHA.ScheduleEvaluate()
             end)
         elseif spellID == HOLY_PRISM_ID then

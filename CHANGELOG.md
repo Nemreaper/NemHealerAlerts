@@ -2,6 +2,23 @@
 
 ---
 
+## v12.1.23 — December 13, 2026
+
+### Voice Alerts — Priority Order & Timing Fixes
+
+- **Highest-priority voice alerts now play first.** When multiple alerts trigger at the same time in stacked mode (such as entering combat), higher-priority alerts like Spend Essence, Spend Holy Power, and Thunder Focus Tea now play ahead of lower-priority cooldown alerts.
+- **Cleaned up voice clip duration table.** Removed a retired Mistweaver voice entry so clip timing metadata matches shipped audio files.
+
+### Combat & Talent Reliability
+
+- **Guarded protected unit values on spell casts.** Preservation Evoker, Mistweaver Monk, and Restoration Shaman now safely ignore protected unit tokens on spell cast events instead of risking a Lua error during combat.
+- **Hardened talent node checks.** When a talent node returns an empty or mismatched record, the addon now falls back to checking whether the spell is known instead of treating the talent as unlearned.
+
+### Holy Paladin — Judgment & Holy Prism Fixes
+
+- **Faster hasted Judgment cooldown tracking.** Judgment now re-reads its committed cooldown shortly after cast so haste and cooldown reductions update immediately instead of waiting on the base cooldown estimate.
+- **Holy Prism audio rearms cleanly across group transitions.** Leaving and rejoining a group now rearms the Holy Prism voice alert without requiring a cast first.
+
 ## v12.1.22 — December 5, 2026
 
 ### Patch 12.2 PTR Compatibility

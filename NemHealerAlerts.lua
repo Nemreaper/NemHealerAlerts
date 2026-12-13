@@ -84,7 +84,7 @@ local function WildGrowthTraceEvent(phase, event, ...)
     end
 end
 
-local NHA_VERSION = "v12.1.22"
+local NHA_VERSION = "v12.1.23"
 
 -- =============================================================
 -- Error Isolation
@@ -2335,12 +2335,37 @@ local function TeardownGameplayAudio()
     _voiceStopCurrent()
 end
 
+local _voiceOrderCaches = setmetatable({}, { __mode = "k" })
+
+local function _voiceOrderedAlerts(mod)
+    local ordered = _voiceOrderCaches[mod]
+    if ordered then return ordered end
+    local entries = {}
+    for index, alert in ipairs(mod.alerts or {}) do
+        entries[#entries + 1] = {
+            alert = alert,
+            priority = alert.priority or VOICE_PRIO_NORMAL,
+            rank = alert.rank or (1000 + index),
+            index = index,
+        }
+    end
+    table.sort(entries, function(a, b)
+        if a.priority ~= b.priority then return a.priority > b.priority end
+        if a.rank ~= b.rank then return a.rank < b.rank end
+        return a.index < b.index
+    end)
+    ordered = {}
+    for i, entry in ipairs(entries) do ordered[i] = entry.alert end
+    _voiceOrderCaches[mod] = ordered
+    return ordered
+end
+
 DrainPendingVoice = function()
     CancelVoiceWake()
     local db, mod = NHA.db, NHA.activeModule
     if not voiceDefer.allowed or not db or not db.enabled or not mod or coreState.dead or coreState.testMode then return end
     local earliest
-    for _, alert in ipairs(mod.alerts) do
+    for _, alert in ipairs(_voiceOrderedAlerts(mod)) do
         local key, episode = alert.key, voiceDefer.episodes[alert.key]
         if episode and episode.pending and not episode.announced and episode.actionable
             and mod.state[key .. "Active"] == true and db[key .. "Enabled"]

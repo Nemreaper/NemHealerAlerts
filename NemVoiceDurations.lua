@@ -33,7 +33,6 @@ ns.VoiceDurations = {
         ["evoker_pres_temporal_anomaly.ogg"] = 1.280,
         ["evoker_pres_verdant_embrace.ogg"] = 1.332,
         ["monk_mw_enveloping_mist.ogg"] = 1.115,
-        ["monk_mw_mana_tea.ogg"] = 0.862,
         ["monk_mw_renewing_mist.ogg"] = 1.068,
         ["monk_mw_rising_sun_kick.ogg"] = 1.015,
         ["monk_mw_rushing_wind_kick.ogg"] = 1.016,
