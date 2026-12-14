@@ -84,7 +84,7 @@ local function WildGrowthTraceEvent(phase, event, ...)
     end
 end
 
-local NHA_VERSION = "v12.1.23"
+local NHA_VERSION = "v12.1.24"
 
 -- =============================================================
 -- Error Isolation
@@ -4142,10 +4142,14 @@ function NHA:BuildOptionsPanel()
     gateLogo:SetPoint("CENTER", gateSeat, "CENTER", 0, 0)
     local gateFrameTex = gateLogo:CreateTexture(nil, "ARTWORK", nil, 0)
     gateFrameTex:SetAllPoints(true)
-    gateFrameTex:SetTexture(NHA_MEDIA .. "emblem-frame")
+    gateFrameTex:SetTexture(NHA_MEDIA .. "emblem-frame", nil, nil, "TRILINEAR")
+    if gateFrameTex.SetSnapToPixelGrid then gateFrameTex:SetSnapToPixelGrid(false) end
+    if gateFrameTex.SetTexelSnappingBias then gateFrameTex:SetTexelSnappingBias(0) end
     local gateMarkTex = gateLogo:CreateTexture(nil, "ARTWORK", nil, 1)
     gateMarkTex:SetAllPoints(true)
-    gateMarkTex:SetTexture(NHA_MEDIA .. "emblem-mark")
+    gateMarkTex:SetTexture(NHA_MEDIA .. "emblem-mark", nil, nil, "TRILINEAR")
+    if gateMarkTex.SetSnapToPixelGrid then gateMarkTex:SetSnapToPixelGrid(false) end
+    if gateMarkTex.SetTexelSnappingBias then gateMarkTex:SetTexelSnappingBias(0) end
     panel:TrackColor(function(r, g, b)
         local lr, lg, lb = UI.ComputeLightColor(r, g, b)
         gateMarkTex:SetVertexColor(lr, lg, lb, 1)

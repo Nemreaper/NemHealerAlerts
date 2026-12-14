@@ -2,7 +2,7 @@
 
 Healer alerts for procs, cooldowns, and missing buffs. Part of the Nem suite.
 
-Latest release: **`v12.1.23`**
+Latest release: **`v12.1.24`**
 
 ## Supported Game Versions
 
