@@ -84,7 +84,7 @@ local function WildGrowthTraceEvent(phase, event, ...)
     end
 end
 
-local NHA_VERSION = "v12.1.24"
+local NHA_VERSION = "v12.1.25"
 
 -- =============================================================
 -- Error Isolation

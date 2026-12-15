@@ -2,6 +2,12 @@
 
 ---
 
+## v12.1.25 — December 14, 2026
+
+### Localization — Complete 10-Language Options Panel
+
+- **Full options panel and alert label translations.** Completed translations across all 10 supported non-English languages (German, Spanish EU/MX, French, Italian, Korean, Portuguese, Russian, Simplified Chinese, and Traditional Chinese) for every `/nha` options tab, alert row control, vertical offset tooltip, voice priority label, HUD typography setting, profile import/export message, Shaman Healing Rain / Surging Totem sound labels, and all healer class spell alert labels (including official Blizzard Russian Evoker class naming).
+
 ## v12.1.24 — December 13, 2026
 
 ### UI & Visual Polish
