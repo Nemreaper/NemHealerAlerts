@@ -1,8 +1,20 @@
 # Nem: Healer Alerts
 
-Healer alerts for procs, cooldowns, and missing buffs. Part of the Nem suite.
+See healer proc, cooldown and missing-buff reminders where you can act on them.
 
-Latest release: **`v12.1.25`**
+[Download on CurseForge](https://www.curseforge.com/wow/addons/nem-healer-alerts) · [Download the GitHub ZIP](https://github.com/Nemreaper/NemHealerAlerts/releases/latest)
+
+![Holy Paladin reminders shown in preview mode (text and voice cues)](https://media.forgecdn.net/attachments/2295/20/healer-g1-hero-jpg.jpg)
+
+*Holy Paladin reminders shown in preview mode (text and voice cues). From the [public CurseForge gallery](https://www.curseforge.com/wow/addons/nem-healer-alerts/gallery).*
+
+## Start here
+
+1. Install the addon with CurseForge, or extract the release ZIP into `Interface/AddOns/`.
+2. Restart WoW or run `/reload`, then enter `/nha` to open options.
+3. Use the options preview to check placement and readability, then choose the alerts you want for your spec.
+
+Requires World of Warcraft Retail or WoW Forever. The supported interface versions and manual installation steps are below.
 
 ## Supported Game Versions
 
