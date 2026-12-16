@@ -1,50 +1,44 @@
 # Nem: Healer Alerts
 
-See healer proc, cooldown and missing-buff reminders where you can act on them.
+Healer proc, cooldown, and missing-buff alerts with text and voice cues for WoW Retail and WoW Forever.
 
-[Download on CurseForge](https://www.curseforge.com/wow/addons/nem-healer-alerts) · [Download the GitHub ZIP](https://github.com/Nemreaper/NemHealerAlerts/releases/latest)
+[Download on CurseForge](https://www.curseforge.com/wow/addons/nem-healer-alerts) · [Download GitHub ZIP (v12.1.25)](https://github.com/Nemreaper/NemHealerAlerts/releases/latest) · [Nem's Nexus Discord](https://discord.gg/jCp23AmQ6P)
 
 ![Holy Paladin reminders shown in preview mode (text and voice cues)](https://media.forgecdn.net/attachments/2295/20/healer-g1-hero-jpg.jpg)
 
 *Holy Paladin reminders shown in preview mode (text and voice cues). From the [public CurseForge gallery](https://www.curseforge.com/wow/addons/nem-healer-alerts/gallery).*
 
-## Start here
+## Download and install
 
-1. Install the addon with CurseForge, or extract the release ZIP into `Interface/AddOns/`.
-2. Restart WoW or run `/reload`, then enter `/nha` to open options.
-3. Use the options preview to check placement and readability, then choose the alerts you want for your spec.
+Latest release: **v12.1.25** (see [CHANGELOG.md](CHANGELOG.md)).
 
-Requires World of Warcraft Retail or WoW Forever. The supported interface versions and manual installation steps are below.
+- **CurseForge (recommended):** Install from [CurseForge](https://www.curseforge.com/wow/addons/nem-healer-alerts).
+- **Manual ZIP:** Download the latest `.zip` from [GitHub Releases](https://github.com/Nemreaper/NemHealerAlerts/releases/latest) and extract `NemHealerAlerts` into your `Interface/AddOns/` folder.
+- **Git clone:** `git clone https://github.com/Nemreaper/NemHealerAlerts.git NemHealerAlerts` inside `Interface/AddOns/`.
 
-## Supported Game Versions
+### Supported game versions
 
 - **World of Warcraft Retail:** Interface `120105, 120200, 120107, 120100, 120007, 120005, 120001` (`NemHealerAlerts.toc`)
 - **WoW Forever (Camelot):** Interface `16001` (`NemHealerAlerts_Camelot.toc`)
 
-## Installation
-
-### Option 1: GitHub Releases (recommended for manual install)
-
-1. Download the latest `.zip` from [Releases](https://github.com/Nemreaper/NemHealerAlerts/releases/latest).
-2. Extract the `NemHealerAlerts` folder into your World of Warcraft `Interface/AddOns/` directory.
-3. Restart WoW or type `/reload` in game.
-
-### Option 2: Git Clone
-
-```bash
-git clone https://github.com/Nemreaper/NemHealerAlerts.git NemHealerAlerts
-```
-
-Place or clone `NemHealerAlerts` directly inside `Interface/AddOns/`.
-
 ## Usage
 
-- Open options in game with `/nha`.
-- See [CHANGELOG.md](CHANGELOG.md) for version history.
+1. Restart WoW or type `/reload`.
+2. Open options in game with `/nha`.
+3. Use the options preview to check placement and readability, then toggle the proc, cooldown, and buff reminders you want for your spec.
 
-## Bug Reports & Contributions
+Report bugs or request features in [Issues](https://github.com/Nemreaper/NemHealerAlerts/issues) or in [Nem's Nexus Discord](https://discord.gg/jCp23AmQ6P).
 
-Open an [Issue](https://github.com/Nemreaper/NemHealerAlerts/issues) or Pull Request on this repository.
+## More Nem projects
+
+**WoW Addons** ([Nem's Nexus Discord](https://discord.gg/jCp23AmQ6P)):
+- [Nem: DPS Alerts](https://github.com/Nemreaper/NemDpsAlerts) · [Nem: Tank Alerts](https://github.com/Nemreaper/NemTankAlerts) · [Nem: Healer Alerts](https://github.com/Nemreaper/NemHealerAlerts) · [Nem: Pet Alerts](https://github.com/Nemreaper/NemPetAlerts) · [Nem: UI Swap](https://github.com/Nemreaper/NemUISwap)
+
+**WoW Tools & Guides:**
+- [Nem WoW Keybinds](https://github.com/Nemreaper/Nem-WoW-Keybinds) · [Nem Sim Coach](https://github.com/Nemreaper/Nem-Sim-Coach) · [Nem PvP Coach](https://github.com/Nemreaper/Nem-PvP-Coach) · [Nem: Blitz Caller](https://github.com/Nemreaper/Nem-Blitz-Caller)
+
+**Editor Themes:**
+- [Nem Obsidian for Orca](https://github.com/Nemreaper/Nem-Obsidian-Orca) · [Nem Obsidian for VS Code](https://github.com/Nemreaper/Nem-Obsidian-VSCode)
 
 ## License
 
