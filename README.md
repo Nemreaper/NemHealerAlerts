@@ -4,9 +4,16 @@ Healer proc, cooldown, and missing-buff alerts with text and voice cues for WoW 
 
 [Download on CurseForge](https://www.curseforge.com/wow/addons/nem-healer-alerts) · [Download GitHub ZIP (v12.1.25)](https://github.com/Nemreaper/NemHealerAlerts/releases/latest) · [Nem's Nexus Discord](https://discord.gg/jCp23AmQ6P)
 
+![Nem: Healer Alerts](images/cover.png)
+
+<details>
+<summary>Screenshots</summary>
+
 ![Holy Paladin reminders shown in preview mode (text and voice cues)](https://media.forgecdn.net/attachments/2295/20/healer-g1-hero-jpg.jpg)
 
 *Holy Paladin reminders shown in preview mode (text and voice cues). From the [public CurseForge gallery](https://www.curseforge.com/wow/addons/nem-healer-alerts/gallery).*
+
+</details>
 
 ## Download and install
 
