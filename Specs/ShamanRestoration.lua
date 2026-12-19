@@ -14,8 +14,12 @@ local HEALING_STREAM_ID = 5394 -- SpellID
 local STORMSTREAM_TALENT_R1_ID = 1267016 -- SpellID; reference only: Riptide 6% upgrade proc
 local UNLEASH_LIFE_ID = 73685 -- SpellID
 local NATURES_SWIFTNESS_ID = 378081 -- SpellID
+local NATURES_SWIFTNESS_NODE_ID = 103620 -- TalentID
+local NATURES_SWIFTNESS_ENTRY_ID = 127899 -- EntryID
 local ANCESTRAL_SWIFTNESS_ID = 443454 -- SpellID
 local HEALING_RAIN_ID = 73920 -- SpellID
+local HEALING_RAIN_NODE_ID = 81040 -- TalentID
+local HEALING_RAIN_ENTRY_ID = 101923 -- EntryID
 local SURGING_TOTEM_ID = 444995 -- SpellID
 local TOTEMIC_HERO_SPEC_ID = 54 -- HeroSpecID
 local FARSEER_HERO_SPEC_ID = 56 -- HeroSpecID
@@ -71,6 +75,10 @@ local function RefreshHeroFlags()
     -- Standalone talent: use the override-aware spellbook query, not a blanket
     -- IsPlayerSpell gate on hero replacements such as Surging Totem.
     state.hasUnleashLife = NHA.IsKnownSpell(UNLEASH_LIFE_ID)
+    state.hasNaturesSwiftness = NHA.Talents.Check(
+        NATURES_SWIFTNESS_NODE_ID, NATURES_SWIFTNESS_ENTRY_ID, NATURES_SWIFTNESS_ID)
+    state.hasHealingRain = NHA.Talents.Check(
+        HEALING_RAIN_NODE_ID, HEALING_RAIN_ENTRY_ID, HEALING_RAIN_ID)
     local activeHero = NHA.Talents.ActiveHero()
     state.hasFarseer, state.hasTotemic = nil, nil
     if activeHero ~= nil then
@@ -101,7 +109,11 @@ local function SafeSpellName(spellID)
 end
 
 local ShamanResto = { class="SHAMAN", specIndex=3, specID=264, specName="Restoration", alerts=ALERTS, defaults=DEFAULTS, state=state,
-    extraEvents={"UNIT_SPELLCAST_SUCCEEDED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "PLAYER_SPECIALIZATION_CHANGED"} }
+    extraEvents={"UNIT_SPELLCAST_SUCCEEDED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "PLAYER_SPECIALIZATION_CHANGED"},
+    unitEvents={ UNIT_SPELLCAST_SUCCEEDED = "player" } }
+
+-- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
+local KEEP_ON_CLEAR = { talents = true }
 
 function ShamanResto:ClearAllState()
     for _, alert in ipairs(ALERTS) do state[alert.key .. "Active"] = false end
@@ -113,7 +125,7 @@ function ShamanResto:ClearAllState()
     state.asWasActive = false
     state.hrWasActive = false
     state.stWasActive = false
-    NHA.CancelModuleWork(self)
+    NHA.CancelModuleWork(self, KEEP_ON_CLEAR)
     -- Derived from preserved charge state: clearing it blanks the Stormstream alert post-rez.
     NHA.CooldownTracker:ResetSet(cooldownSet)
 end
@@ -144,8 +156,16 @@ function ShamanResto:Evaluate(db)
     NHA.Perf.Mark(state, "CHARGES")
     UpdateCooldown("ul", db.ulEnabled and state.hasUnleashLife)
     local nsAvailable, hrAvailable
-    if state.hasFarseer ~= nil then nsAvailable = not state.hasFarseer end
-    if state.hasTotemic ~= nil then hrAvailable = not state.hasTotemic end
+    if state.hasFarseer == true or state.hasNaturesSwiftness == false then
+        nsAvailable = false
+    elseif state.hasFarseer == false and state.hasNaturesSwiftness == true then
+        nsAvailable = true
+    end
+    if state.hasTotemic == true or state.hasHealingRain == false then
+        hrAvailable = false
+    elseif state.hasTotemic == false and state.hasHealingRain == true then
+        hrAvailable = true
+    end
     UpdateCooldown("ns", db.nsEnabled and nsAvailable)
     UpdateCooldown("as", db.asEnabled and state.hasFarseer)
     UpdateCooldown("hr", db.hrEnabled and hrAvailable)
@@ -196,6 +216,7 @@ function ShamanResto:OnEvent(db, event, ...)
     end
     if event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" or event == "PLAYER_SPECIALIZATION_CHANGED" then
         state.hasUnleashLife = nil
+        state.hasNaturesSwiftness, state.hasHealingRain = nil, nil
         state.hasFarseer, state.hasTotemic = nil, nil
         NHA.DeferForModule(self, "talents", 0.5, function()
             RefreshHeroFlags()

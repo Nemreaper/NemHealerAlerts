@@ -2,6 +2,25 @@
 
 ---
 
+## v12.1.26 — December 19, 2026
+
+### Cooldown & Combat Reliability
+
+- **Strict cooldown readiness and proven-deadline retention.** Cooldown tracking now requires proven readiness, retains proven cooldown deadlines across GCDs and secret API responses, and avoids self-rearming timers.
+- **Event-driven gameplay suppression.** Alerts automatically suppress during vehicles, override action bars, pet battles, and out-of-combat mounted or taxi travel without polling.
+- **Player-scoped events and zoning refresh.** Spec unit events are scoped to the player where applicable, and zoning into a new instance or continent in the same specialization refreshes cooldown state cleanly.
+
+### Spec & WoW Forever Accuracy
+
+- **Restoration Druid Soul of the Forest and talent checks.** Removed Wild Growth from Soul of the Forest consumers while preserving Rejuvenation, Germination, and Regrowth, and tightened talent checks across healer specs including Holy Priest and Restoration Shaman.
+- **Fail-closed group and raid roster scanning.** Out-of-combat aura and group scans (including Lifebloom and WoW Forever Beacon/Oath tracking) now treat unreadable raid or party state as unknown instead of falsely clearing or triggering alerts.
+- **WoW Forever Restoration Shaman Riptide timing.** Updated the WoW Forever Riptide cooldown tracking to match the 8-second cooldown.
+
+### Profiles, Diagnostics, Text & Localization
+
+- **Hardened character identity and diagnostics.** Improved regional two-name character profile identity resolution and added secret-value and version-upgrade guards in `NemDiagnostics`.
+- **UTF-8 uppercasing, spell name retry, and Audio legend updates.** Added full Latin and Cyrillic UTF-8 uppercasing for alert display text, automatic retry when spell names are not yet cached at login, and updated the Audio tab queue priority legend across all 11 supported locales.
+
 ## v12.1.25 — December 14, 2026
 
 ### Localization — Complete 10-Language Options Panel

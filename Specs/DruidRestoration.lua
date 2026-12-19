@@ -3,7 +3,6 @@ if not NHA then return end
 
 local string_format       = string.format
 local GetTime             = GetTime
-local UnitAffectingCombat = UnitAffectingCombat
 local issecretvalue       = NHA.issecretvalue
 
 -- =============================================================
@@ -24,7 +23,7 @@ local SOTF_TALENT_SPELL_ID    = 158478  -- SpellID (talent definition; distinct 
 local TALENT_REPROBE_DELAY    = 0.5
 local WILD_GROWTH_ID          = 48438   -- SpellID; Node 82205, Entry 103283 (live-verified 2026-05-27)
 local SWIFTMEND_ID            = 18562   -- SpellID; Node 82047, Entry 103098 (live-verified 2026-05-27)
-local SOTF_CONSUMER_IDS       = { [774]=true, [155777]=true, [8936]=true, [WILD_GROWTH_ID]=true }
+local SOTF_CONSUMER_IDS       = { [774]=true, [155777]=true, [8936]=true }
 local SOTF_BUFF_DURATION      = 15.0
 
 local WG_DURATION_BASE       = 10.0
@@ -493,11 +492,13 @@ local function LBHolderName(unit)
 end
 
 local function ReconcileLifebloomAura()
-    if UnitAffectingCombat("player") then return end
+    if NHA.SafeInCombat() ~= false then return end
+    local units = NHA:GetGroupUnits()
+    if not units then return end
     local now = GetTime()
     local seen, sawUnknown = {}, false
     local bestExpiry, bestUnit
-    for _, unit in ipairs(NHA:GetGroupUnits()) do
+    for _, unit in ipairs(units) do
         local guid = AA.SafeUnitGUID(unit)
         if guid == nil or not seen[guid] then
             if guid then seen[guid] = true end
@@ -533,7 +534,7 @@ end
 -- =============================================================
 -- Self-only buff: ownership needs no proof, so no source fields are requested.
 local function CheckSOTF()
-    if UnitAffectingCombat("player") then return AURA_UNKNOWN, nil end
+    if NHA.SafeInCombat() ~= false then return AURA_UNKNOWN, nil end
     return AA.GetAuraBySpellID("player", SPELL_SOTF, SOTF_FIELDS)
 end
 
@@ -590,8 +591,12 @@ DruidResto = {
         "SPELL_UPDATE_USABLE",
         "SPELLS_CHANGED",
     },
-    -- Only the player's own auras are read; ally and nameplate auras never wake the spec.
-    unitEvents = { UNIT_AURA = "player" },
+    -- Only the player's own auras and casts wake the spec.
+    unitEvents = {
+        UNIT_AURA = "player",
+        UNIT_SPELLCAST_SENT = "player",
+        UNIT_SPELLCAST_SUCCEEDED = "player",
+    },
 }
 
 -- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.

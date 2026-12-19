@@ -43,8 +43,10 @@ end
 
 -- PRESENT (with expiry when readable) / ABSENT / UNKNOWN across the group.
 local function GroupOath()
+    local units = NHA:GetGroupUnits()
+    if not units then return AURA_UNKNOWN end
     local seen, sawUnknown = {}, false
-    for _, unit in ipairs(NHA:GetGroupUnits()) do
+    for _, unit in ipairs(units) do
         local guid = AA.SafeUnitGUID(unit)
         if guid == nil or not seen[guid] then
             local exists = AA.UnitPresence(unit)
@@ -192,9 +194,10 @@ NHA.Forever.NewHealerSpec({
         if event == "UNIT_AURA" then
             local unit = ...
             if issecretvalue(unit) then return true end
-            if unit ~= "player"
-                and not (UnitInParty and UnitInParty(unit))
-                and not (UnitInRaid and UnitInRaid(unit)) then return true, true end
+            if type(unit) ~= "string"
+                or (unit ~= "player" and not unit:match("^party%d+$") and not unit:match("^raid%d+$")) then
+                return true, true
+            end
             DeferReconcile(ctx, "auras", 0.1)
             return true
         end

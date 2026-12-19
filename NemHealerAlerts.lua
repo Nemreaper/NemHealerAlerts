@@ -15,8 +15,6 @@ local string_format           = string.format
 local CreateFrame             = CreateFrame
 local GetTime                 = GetTime
 local UnitClass               = UnitClass
-local IsInGroup, IsInRaid     = IsInGroup, IsInRaid
-local GetNumGroupMembers      = GetNumGroupMembers
 local C_UnitAuras             = C_UnitAuras
 local CopyTable               = CopyTable
 local issecretvalue           = issecretvalue or function() return false end
@@ -28,6 +26,93 @@ local function IsAccessible(value)
     if issecretvalue(value) or value == nil then return false end
     local ok, accessible = pcall(canaccessvalue, value)
     return ok and accessible == true
+end
+
+local function ReadPlainBool(fn, ...)
+    if type(fn) ~= "function" then return nil end
+    local ok, value = pcall(fn, ...)
+    if not ok or not IsAccessible(value) or type(value) ~= "boolean" then return nil end
+    return value
+end
+
+local function ReadPlainNumber(fn, ...)
+    if type(fn) ~= "function" then return nil end
+    local ok, value = pcall(fn, ...)
+    if not ok or not IsAccessible(value) or type(value) ~= "number" then return nil end
+    if value ~= value or value == math.huge or value == -math.huge then return nil end
+    return value
+end
+
+-- Tri-state player combat reader: true (in combat), false (proven out of combat),
+-- or nil (unreadable/error). Aura paths must require explicit false.
+local function SafeInCombat()
+    return ReadPlainBool(rawget(_G, "UnitAffectingCombat"), "player")
+end
+NHA.SafeInCombat = SafeInCombat
+
+-- Tri-state group readers: true, false, or nil (unreadable/error).
+local function SafeInGroup()
+    return ReadPlainBool(rawget(_G, "IsInGroup"))
+end
+
+local function SafeInRaid()
+    return ReadPlainBool(rawget(_G, "IsInRaid"))
+end
+
+local function SafeNumGroupMembers()
+    local count = ReadPlainNumber(rawget(_G, "GetNumGroupMembers"))
+    if count == nil or count < 0 or count % 1 ~= 0 then return nil end
+    return count
+end
+
+local function SafeInCombatLockdown()
+    local fn = rawget(_G, "InCombatLockdown")
+    if type(fn) ~= "function" then return false end
+    return ReadPlainBool(fn) ~= false
+end
+
+-- Tri-state special-context readers: true (suppressed), false (proven clear),
+-- or nil (available API threw or returned unreadable/secret -> fail closed).
+local function ReadVehicleOverrideOrPetBattle()
+    local sawUnknown = false
+    local hasVehicleFn = rawget(_G, "UnitHasVehicleUI")
+    if type(hasVehicleFn) == "function" then
+        local hasVehicle = ReadPlainBool(hasVehicleFn, "player")
+        if hasVehicle == true then return true end
+        if hasVehicle == nil then sawUnknown = true end
+    end
+    local actionBar = rawget(_G, "C_ActionBar")
+    if type(actionBar) == "table" and type(actionBar.HasOverrideActionBar) == "function" then
+        local hasOverride = ReadPlainBool(actionBar.HasOverrideActionBar)
+        if hasOverride == true then return true end
+        if hasOverride == nil then sawUnknown = true end
+    end
+    local petBattles = rawget(_G, "C_PetBattles")
+    if type(petBattles) == "table" and type(petBattles.IsInBattle) == "function" then
+        local inPetBattle = ReadPlainBool(petBattles.IsInBattle)
+        if inPetBattle == true then return true end
+        if inPetBattle == nil then sawUnknown = true end
+    end
+    if sawUnknown then return nil end
+    return false
+end
+
+local function ReadOOCMountOrTaxi()
+    local sawUnknown = false
+    local isMountedFn = rawget(_G, "IsMounted")
+    if type(isMountedFn) == "function" then
+        local mounted = ReadPlainBool(isMountedFn)
+        if mounted == true then return true end
+        if mounted == nil then sawUnknown = true end
+    end
+    local onTaxiFn = rawget(_G, "UnitOnTaxi")
+    if type(onTaxiFn) == "function" then
+        local onTaxi = ReadPlainBool(onTaxiFn, "player")
+        if onTaxi == true then return true end
+        if onTaxi == nil then sawUnknown = true end
+    end
+    if sawUnknown then return nil end
+    return false
 end
 
 -- Source-tagged diagnostics handle; nil until the shared collector registers us at login.
@@ -84,7 +169,7 @@ local function WildGrowthTraceEvent(phase, event, ...)
     end
 end
 
-local NHA_VERSION = "v12.1.25"
+local NHA_VERSION = "v12.1.26"
 
 -- =============================================================
 -- Error Isolation
@@ -100,6 +185,114 @@ local function SafeCall(label, func, ...)
 end
 NHA.SafeCall = SafeCall
 
+-- Complete Unicode uppercase map for 2-byte UTF-8 sequences:
+-- Latin-1 Supplement (U+0080..U+00FF), Latin Extended-A (U+0100..U+017F),
+-- Latin Extended-B (U+0180..U+024F), and Basic Cyrillic (U+0430..U+044F, U+0451).
+local UPPER_UTF8_2BYTE = {
+    -- Latin-1 Supplement (33)
+    ["\194\181"] = "\206\156", ["\195\159"] = "\083\083", ["\195\160"] = "\195\128", ["\195\161"] = "\195\129",
+    ["\195\162"] = "\195\130", ["\195\163"] = "\195\131", ["\195\164"] = "\195\132", ["\195\165"] = "\195\133",
+    ["\195\166"] = "\195\134", ["\195\167"] = "\195\135", ["\195\168"] = "\195\136", ["\195\169"] = "\195\137",
+    ["\195\170"] = "\195\138", ["\195\171"] = "\195\139", ["\195\172"] = "\195\140", ["\195\173"] = "\195\141",
+    ["\195\174"] = "\195\142", ["\195\175"] = "\195\143", ["\195\176"] = "\195\144", ["\195\177"] = "\195\145",
+    ["\195\178"] = "\195\146", ["\195\179"] = "\195\147", ["\195\180"] = "\195\148", ["\195\181"] = "\195\149",
+    ["\195\182"] = "\195\150", ["\195\184"] = "\195\152", ["\195\185"] = "\195\153", ["\195\186"] = "\195\154",
+    ["\195\187"] = "\195\155", ["\195\188"] = "\195\156", ["\195\189"] = "\195\157", ["\195\190"] = "\195\158",
+    ["\195\191"] = "\197\184",
+    -- Latin Extended-A (64)
+    ["\196\129"] = "\196\128", ["\196\131"] = "\196\130", ["\196\133"] = "\196\132", ["\196\135"] = "\196\134",
+    ["\196\137"] = "\196\136", ["\196\139"] = "\196\138", ["\196\141"] = "\196\140", ["\196\143"] = "\196\142",
+    ["\196\145"] = "\196\144", ["\196\147"] = "\196\146", ["\196\149"] = "\196\148", ["\196\151"] = "\196\150",
+    ["\196\153"] = "\196\152", ["\196\155"] = "\196\154", ["\196\157"] = "\196\156", ["\196\159"] = "\196\158",
+    ["\196\161"] = "\196\160", ["\196\163"] = "\196\162", ["\196\165"] = "\196\164", ["\196\167"] = "\196\166",
+    ["\196\169"] = "\196\168", ["\196\171"] = "\196\170", ["\196\173"] = "\196\172", ["\196\175"] = "\196\174",
+    ["\196\177"] = "\073",     ["\196\179"] = "\196\178", ["\196\181"] = "\196\180", ["\196\183"] = "\196\182",
+    ["\196\186"] = "\196\185", ["\196\188"] = "\196\187", ["\196\190"] = "\196\189", ["\197\128"] = "\196\191",
+    ["\197\130"] = "\197\129", ["\197\132"] = "\197\131", ["\197\134"] = "\197\133", ["\197\136"] = "\197\135",
+    ["\197\137"] = "\202\188\078", ["\197\139"] = "\197\138", ["\197\141"] = "\197\140", ["\197\143"] = "\197\142",
+    ["\197\145"] = "\197\144", ["\197\147"] = "\197\146", ["\197\149"] = "\197\148", ["\197\151"] = "\197\150",
+    ["\197\153"] = "\197\152", ["\197\155"] = "\197\154", ["\197\157"] = "\197\156", ["\197\159"] = "\197\158",
+    ["\197\161"] = "\197\160", ["\197\163"] = "\197\162", ["\197\165"] = "\197\164", ["\197\167"] = "\197\166",
+    ["\197\169"] = "\197\168", ["\197\171"] = "\197\170", ["\197\173"] = "\197\172", ["\197\175"] = "\197\174",
+    ["\197\177"] = "\197\176", ["\197\179"] = "\197\178", ["\197\181"] = "\197\180", ["\197\183"] = "\197\182",
+    ["\197\186"] = "\197\185", ["\197\188"] = "\197\187", ["\197\190"] = "\197\189", ["\197\191"] = "\083",
+    -- Latin Extended-B (87)
+    ["\198\128"] = "\201\131", ["\198\131"] = "\198\130", ["\198\133"] = "\198\132", ["\198\136"] = "\198\135",
+    ["\198\140"] = "\198\139", ["\198\146"] = "\198\145", ["\198\149"] = "\199\182", ["\198\153"] = "\198\152",
+    ["\198\154"] = "\200\189", ["\198\158"] = "\200\160", ["\198\161"] = "\198\160", ["\198\163"] = "\198\162",
+    ["\198\165"] = "\198\164", ["\198\168"] = "\198\167", ["\198\173"] = "\198\172", ["\198\176"] = "\198\175",
+    ["\198\180"] = "\198\179", ["\198\182"] = "\198\181", ["\198\185"] = "\198\184", ["\198\189"] = "\198\188",
+    ["\198\191"] = "\199\183", ["\199\133"] = "\199\132", ["\199\134"] = "\199\132", ["\199\136"] = "\199\135",
+    ["\199\137"] = "\199\135", ["\199\139"] = "\199\138", ["\199\140"] = "\199\138", ["\199\142"] = "\199\141",
+    ["\199\144"] = "\199\143", ["\199\146"] = "\199\145", ["\199\148"] = "\199\147", ["\199\150"] = "\199\149",
+    ["\199\152"] = "\199\151", ["\199\154"] = "\199\153", ["\199\156"] = "\199\155", ["\199\157"] = "\198\142",
+    ["\199\159"] = "\199\158", ["\199\161"] = "\199\160", ["\199\163"] = "\199\162", ["\199\165"] = "\199\164",
+    ["\199\167"] = "\199\166", ["\199\169"] = "\199\168", ["\199\171"] = "\199\170", ["\199\173"] = "\199\172",
+    ["\199\175"] = "\199\174", ["\199\176"] = "\074\204\140", ["\199\178"] = "\199\177", ["\199\179"] = "\199\177",
+    ["\199\181"] = "\199\180", ["\199\185"] = "\199\184", ["\199\187"] = "\199\186", ["\199\189"] = "\199\188",
+    ["\199\191"] = "\199\190", ["\200\129"] = "\200\128", ["\200\131"] = "\200\130", ["\200\133"] = "\200\132",
+    ["\200\135"] = "\200\134", ["\200\137"] = "\200\136", ["\200\139"] = "\200\138", ["\200\141"] = "\200\140",
+    ["\200\143"] = "\200\142", ["\200\145"] = "\200\144", ["\200\147"] = "\200\146", ["\200\149"] = "\200\148",
+    ["\200\151"] = "\200\150", ["\200\153"] = "\200\152", ["\200\155"] = "\200\154", ["\200\157"] = "\200\156",
+    ["\200\159"] = "\200\158", ["\200\163"] = "\200\162", ["\200\165"] = "\200\164", ["\200\167"] = "\200\166",
+    ["\200\169"] = "\200\168", ["\200\171"] = "\200\170", ["\200\173"] = "\200\172", ["\200\175"] = "\200\174",
+    ["\200\177"] = "\200\176", ["\200\179"] = "\200\178", ["\200\188"] = "\200\187", ["\200\191"] = "\226\177\190",
+    ["\201\128"] = "\226\177\191", ["\201\130"] = "\201\129", ["\201\135"] = "\201\134", ["\201\137"] = "\201\136",
+    ["\201\139"] = "\201\138", ["\201\141"] = "\201\140", ["\201\143"] = "\201\142",
+    -- Basic Cyrillic (33)
+    ["\208\176"] = "\208\144", ["\208\177"] = "\208\145", ["\208\178"] = "\208\146", ["\208\179"] = "\208\147",
+    ["\208\180"] = "\208\148", ["\208\181"] = "\208\149", ["\208\182"] = "\208\150", ["\208\183"] = "\208\151",
+    ["\208\184"] = "\208\152", ["\208\185"] = "\208\153", ["\208\186"] = "\208\154", ["\208\187"] = "\208\155",
+    ["\208\188"] = "\208\156", ["\208\189"] = "\208\157", ["\208\190"] = "\208\158", ["\208\191"] = "\208\159",
+    ["\209\128"] = "\208\160", ["\209\129"] = "\208\161", ["\209\130"] = "\208\162", ["\209\131"] = "\208\163",
+    ["\209\132"] = "\208\164", ["\209\133"] = "\208\165", ["\209\134"] = "\208\166", ["\209\135"] = "\208\167",
+    ["\209\136"] = "\208\168", ["\209\137"] = "\208\169", ["\209\138"] = "\208\170", ["\209\139"] = "\208\171",
+    ["\209\140"] = "\208\172", ["\209\141"] = "\208\173", ["\209\142"] = "\208\174", ["\209\143"] = "\208\175",
+    ["\209\145"] = "\208\129",
+}
+
+local function UpperUTF8(s)
+    if type(s) ~= "string" or s == "" then return s end
+    local sbyte, schar, ssub = string.byte, string.char, string.sub
+    local out = {}
+    local i, len = 1, #s
+    while i <= len do
+        local b1 = sbyte(s, i)
+        if b1 == 0x7C and i < len then
+            -- Preserve WoW escape sequences (|cAARRGGBB, |r, ||) intact.
+            local b2 = sbyte(s, i + 1)
+            if b2 == 0x63 and i + 9 <= len and ssub(s, i + 2, i + 9):match("^[0-9a-fA-F]+$") then
+                out[#out + 1] = ssub(s, i, i + 9)
+                i = i + 10
+            elseif b2 == 0x72 or b2 == 0x7C then
+                out[#out + 1] = ssub(s, i, i + 1)
+                i = i + 2
+            else
+                out[#out + 1] = "|"
+                i = i + 1
+            end
+        elseif b1 >= 0x61 and b1 <= 0x7A then
+            out[#out + 1] = schar(b1 - 32)
+            i = i + 1
+        elseif b1 >= 0xC2 and b1 <= 0xDF and i < len then
+            local seq = ssub(s, i, i + 1)
+            out[#out + 1] = UPPER_UTF8_2BYTE[seq] or seq
+            i = i + 2
+        elseif b1 >= 0xE0 and b1 <= 0xEF and i + 2 <= len then
+            out[#out + 1] = ssub(s, i, i + 2)
+            i = i + 3
+        elseif b1 >= 0xF0 and b1 <= 0xF4 and i + 3 <= len then
+            out[#out + 1] = ssub(s, i, i + 3)
+            i = i + 4
+        else
+            out[#out + 1] = ssub(s, i, i)
+            i = i + 1
+        end
+    end
+    return table.concat(out)
+end
+NHA._UpperUTF8 = UpperUTF8
+
 local function GetAlertString(alert, field)
     if alert.spellName and alert[field]:find("%s", 1, true) then
         local value = alert.spellLookupFailed and L:GetDefaultString(alert[field]) or L[alert[field]]
@@ -110,7 +303,7 @@ local function GetAlertString(alert, field)
         if field == "text" and (alert.spellLookupFailed or L:GetLocale() == "enUS") and alert.textSpellFallback then
             name = alert.textSpellFallback
         elseif field == "text" then
-            name = string.upper(name)
+            name = UpperUTF8(name)
         end
         return string_format(value, name)
     end
@@ -121,19 +314,37 @@ local function ColorText(hex, text)
     return "|c" .. hex .. text .. "|r"
 end
 
-function NHA:ResolveAlertSpellNames(alerts, spellAPI, isSecret)
+function NHA:ResolveAlertSpellNames(alerts, spellAPI, isSecret, skipRequest)
+    local checkSecret = isSecret or issecretvalue
+    local pendingSpellIDs
     for _, alert in ipairs(alerts) do
         if alert.spellID then
             local name
             if spellAPI and spellAPI.GetSpellInfo then
-                local info = spellAPI.GetSpellInfo(alert.spellID)
-                if not isSecret(info) and info then
-                    local candidate = info.name
-                    if not isSecret(candidate) and candidate and candidate ~= "" then name = candidate end
+                local ok, info = pcall(spellAPI.GetSpellInfo, alert.spellID)
+                if ok and not checkSecret(info) and type(info) == "table" then
+                    local okName, candidate = pcall(function() return info.name end)
+                    if okName and not checkSecret(candidate) and type(candidate) == "string" and candidate ~= "" then
+                        name = candidate
+                    end
                 end
             end
             alert.spellLookupFailed = name == nil
             alert.spellName = name or alert.spellFallback
+            if alert.spellLookupFailed and not skipRequest then
+                pendingSpellIDs = pendingSpellIDs or {}
+                pendingSpellIDs[alert.spellID] = true
+            end
+        end
+    end
+    if pendingSpellIDs then
+        self._pendingSpellNameIDs = self._pendingSpellNameIDs or {}
+        local requestLoad = spellAPI and spellAPI.RequestLoadSpellData
+        for spellID in pairs(pendingSpellIDs) do
+            self._pendingSpellNameIDs[spellID] = true
+            if type(requestLoad) == "function" then
+                pcall(requestLoad, spellID)
+            end
         end
     end
 end
@@ -995,31 +1206,37 @@ do
         return fallback
     end
 
-    function AH.EvalPowerCap(stateSlot, powerTypeIndex, soundKey)
-        local modState = NHA.activeModule and NHA.activeModule.state
-        if modState then modState[soundKey .. "Evidence"] = nil end
-        stateSlot.current, stateSlot.max = nil, nil
-        if not SAFE_POWER_TYPES[powerTypeIndex] or not UnitPower or not UnitPowerMax then return false end
+    function AH.ReadSafePower(powerTypeIndex)
+        if not SAFE_POWER_TYPES[powerTypeIndex] or not UnitPower or not UnitPowerMax then return nil, nil end
         if C_Secrets and C_Secrets.GetPowerTypeSecrecy
            and Enum and Enum.SecrecyLevel and Enum.SecrecyLevel.NeverSecret ~= nil then
             local ok, secrecy = pcall(C_Secrets.GetPowerTypeSecrecy, powerTypeIndex)
             if not ok or not IsAccessible(secrecy)
-               or secrecy ~= Enum.SecrecyLevel.NeverSecret then return false end
+               or secrecy ~= Enum.SecrecyLevel.NeverSecret then return nil, nil end
         end
         if C_Secrets and C_Secrets.ShouldUnitPowerBeSecret then
             local ok, secret = pcall(C_Secrets.ShouldUnitPowerBeSecret, "player", powerTypeIndex)
-            if not ok or not IsAccessible(secret) or secret == true then return false end
+            if not ok or not IsAccessible(secret) or secret == true then return nil, nil end
         end
         if C_Secrets and C_Secrets.ShouldUnitPowerMaxBeSecret then
             local ok, secret = pcall(C_Secrets.ShouldUnitPowerMaxBeSecret, "player", powerTypeIndex)
-            if not ok or not IsAccessible(secret) or secret == true then return false end
+            if not ok or not IsAccessible(secret) or secret == true then return nil, nil end
         end
         local okC, rawCur = pcall(UnitPower, "player", powerTypeIndex)
         local okM, rawMax = pcall(UnitPowerMax, "player", powerTypeIndex)
-        if not okC or not okM then return false end
+        if not okC or not okM then return nil, nil end
         local cur = SafeNum(rawCur, nil)
         local max = SafeNum(rawMax, nil)
-        if cur == nil or max == nil or max < 1 then return false end
+        if cur == nil or max == nil or max < 1 then return nil, nil end
+        return cur, max
+    end
+
+    function AH.EvalPowerCap(stateSlot, powerTypeIndex, soundKey)
+        local modState = NHA.activeModule and NHA.activeModule.state
+        if modState then modState[soundKey .. "Evidence"] = nil end
+        stateSlot.current, stateSlot.max = nil, nil
+        local cur, max = AH.ReadSafePower(powerTypeIndex)
+        if cur == nil or max == nil then return false end
         local isCapped = (cur >= max)
         if modState then modState[soundKey .. "Evidence"] = isCapped end
         if isCapped and not stateSlot.wasCapped then
@@ -1086,6 +1303,7 @@ do
         tracker.currentCharges, tracker.maxCharges = nil, nil
         tracker.observedMaxCharges = nil
         tracker.cooldownObservation, tracker.cooldownIdentity = nil, nil
+        tracker.qualifiedGcdIdentity, tracker.qualifiedGcdStart, tracker.qualifiedGcdDuration = nil, nil, nil
         tracker.sampled, tracker.sampleToken = false, nil
     end
 
@@ -1206,22 +1424,39 @@ do
         local enabled = Field(info, "isEnabled")
         if enabled == false then return false, 0, nil end
         if enabled ~= true then return nil end
-        if CT.event == "SPELL_UPDATE_COOLDOWN" and CT.cooldownQualified ~= false then
-            local gcd = Field(info, "isOnGCD")
-            if gcd == true then return nil, nil, nil, "gcd" end
-            -- A qualified negative distinguishes a genuinely short cooldown from GCD.
-            if gcd == false then
-                local s, d = Number(Field(info, "startTime")), Duration(Field(info, "duration"))
-                if s and s > 0 and d and d > 0 then return s + d <= GetTime(), s + d, d end
+        local start, duration = Number(Field(info, "startTime")), Duration(Field(info, "duration"))
+        local gcdOK, rawGcd = pcall(function() return info.isOnGCD end)
+        local gcdSecret = not gcdOK or issecretvalue(rawGcd)
+        local gcd
+        if not gcdSecret and rawGcd ~= nil then
+            if IsAccessible(rawGcd) and type(rawGcd) == "boolean" then
+                gcd = rawGcd
+            else
+                gcdSecret = true
             end
         end
-        local start, duration = Number(Field(info, "startTime")), Duration(Field(info, "duration"))
+        if CT.event == "SPELL_UPDATE_COOLDOWN" and CT.cooldownQualified ~= false then
+            if gcd == true then return nil, start, duration, "gcd" end
+            -- A qualified negative distinguishes a genuinely short cooldown from GCD.
+            if gcd == false then
+                if start and start > 0 and duration and duration > 0 then
+                    return start + duration <= GetTime(), start + duration, duration
+                end
+            end
+        end
         -- isActive is NeverSecret. False establishes no active cooldown. True alone
         -- cannot distinguish the GCD, whose isOnGCD flag is event-context dependent.
         if Field(info, "isActive") == false then return true, 0, nil end
         if start == nil or duration == nil then return nil end
         if start == 0 and duration == 0 then return true, 0, nil end
-        if start <= 0 or duration <= AMBIGUOUS_COOLDOWN_MAX then return nil end
+        if start <= 0 or duration <= 0 then return nil end
+        if duration <= AMBIGUOUS_COOLDOWN_MAX then
+            local kind = gcdSecret and "short-secret"
+                or (gcd == true and "short-gcd")
+                or (gcd == false and "short-nongcd")
+                or "short"
+            return nil, start, duration, kind
+        end
         local deadline = start + duration
         return deadline <= GetTime(), deadline, duration
     end
@@ -1235,11 +1470,55 @@ do
         if evidence == "gcd" then
             -- GCD is continuity evidence, never an independent ability-ready proof.
             if tracker.armedByCast or tracker.cooldownIdentity ~= identity then return false end
+            if deadline and deadline > 0 and duration and duration > 0 then
+                tracker.qualifiedGcdIdentity = identity
+                tracker.qualifiedGcdStart = deadline
+                tracker.qualifiedGcdDuration = duration
+            else
+                tracker.qualifiedGcdIdentity, tracker.qualifiedGcdStart, tracker.qualifiedGcdDuration = nil, nil, nil
+            end
+            duration = nil
             if tracker.known and tracker.ready == true and tracker.timingSource == "cooldown" then
                 ready, deadline = true, tracker.readyAt
-            elseif tracker.timingSource == "cooldown" and tracker.readyAt > GetTime() then
-                ready, deadline = false, tracker.readyAt
+            elseif tracker.timingSource == "cooldown" and tracker.readyAt > 0 then
+                ready, deadline = tracker.readyAt <= GetTime(), tracker.readyAt
             else return false end
+        elseif evidence == "short-gcd" or evidence == "short"
+            or evidence == "short-nongcd" or evidence == "short-secret" then
+            local shortStart, shortDur = deadline, duration
+            duration = nil
+            local matchesQualifiedGcd = (evidence == "short-gcd" or evidence == "short")
+                and CT.event ~= "SPELL_UPDATE_COOLDOWN"
+                and tracker.qualifiedGcdIdentity == identity
+                and tracker.qualifiedGcdStart ~= nil
+                and tracker.qualifiedGcdStart == shortStart
+                and tracker.qualifiedGcdDuration == shortDur
+            if matchesQualifiedGcd then
+                if tracker.armedByCast or tracker.cooldownIdentity ~= identity then return false end
+                if tracker.known and tracker.ready == true and tracker.timingSource == "cooldown" then
+                    ready, deadline = true, tracker.readyAt
+                elseif tracker.timingSource == "cooldown" and tracker.readyAt > 0 then
+                    ready, deadline = tracker.readyAt <= GetTime(), tracker.readyAt
+                else
+                    return false
+                end
+            else
+                tracker.qualifiedGcdIdentity, tracker.qualifiedGcdStart, tracker.qualifiedGcdDuration = nil, nil, nil
+                if CT.event ~= "SPELL_UPDATE_COOLDOWN"
+                    and not tracker.armedByCast
+                    and tracker.cooldownIdentity == identity
+                    and tracker.timingSource == "cooldown"
+                    and tracker.readyAt > GetTime() then
+                    -- Outside SPELL_UPDATE_COOLDOWN, isOnGCD is undocumented/absent (or unreadable/invalid);
+                    -- preserve an active proven cooldown deadline without arming a new timer.
+                    ready, deadline = false, tracker.readyAt
+                else
+                    -- Never emit ready = true and never arm a wake from an ambiguous short snapshot.
+                    return false
+                end
+            end
+        else
+            tracker.qualifiedGcdIdentity, tracker.qualifiedGcdStart, tracker.qualifiedGcdDuration = nil, nil, nil
         end
         if tracker.fallbackCooldownSpellID and (ready == nil or ready == true) then
             local fallback, fallbackDeadline, fallbackDuration = ReadCooldown(tracker.fallbackCooldownSpellID)
@@ -1389,6 +1668,7 @@ do
         end
         -- A new relevant UNKNOWN retires positive/deadline proof. Cast estimates only suppress.
         tracker.ready, tracker.known = nil, false
+        tracker.qualifiedGcdIdentity, tracker.qualifiedGcdStart, tracker.qualifiedGcdDuration = nil, nil, nil
         if tracker.timingSource ~= "cast" and tracker.timingSource ~= "estimate" then
             tracker.readyAt, tracker.timingSource = 0, nil
         end
@@ -1412,6 +1692,7 @@ do
         tracker.currentCharges = nil
         tracker.observedMaxCharges = nil
         tracker.cooldownObservation, tracker.cooldownIdentity = nil, nil
+        tracker.qualifiedGcdIdentity, tracker.qualifiedGcdStart, tracker.qualifiedGcdDuration = nil, nil, nil
         -- A synchronous presentation pass must not resample the same-frame zero
         -- cooldown after a cast. Charge refunds still have their independent reader.
         tracker.sampled, tracker.sampleToken = tracker.mode == "spell-ready" or tracker.singleObserved, self.eventToken
@@ -1747,7 +2028,7 @@ do
     end
 
     function AA.GetAuraBySpellID(unit, spellID, fields)
-        if UnitAffectingCombat("player") then return AA.UNKNOWN end
+        if SafeInCombat() ~= false then return AA.UNKNOWN end
         local c = Caps()
         if not c.getUnitAuraBySpellID then return AA.UNKNOWN end
         if type(unit) ~= "string" or unit == "" then return AA.UNKNOWN end
@@ -1995,24 +2276,45 @@ end
 -- =============================================================
 local groupUnitsCache = {}
 local groupUnitsDirty = true
+local groupUnitsInRaid, groupUnitsInGroup, groupUnitsCount = nil, nil, nil
 
 local function InvalidateGroupUnitsCache()
     groupUnitsDirty = true
 end
 
+-- Returns the authoritative roster list, or nil when raid/group classification
+-- or member count is unreadable (fail closed; never aggregate absence over a partial set).
 local function GetGroupUnits()
-    if not groupUnitsDirty then return groupUnitsCache end
+    local inRaid = SafeInRaid()
+    local inGroup = SafeInGroup()
+    if inRaid == nil or inGroup == nil then
+        groupUnitsDirty = true
+        return nil
+    end
+    local count = 0
+    if inRaid or inGroup then
+        count = SafeNumGroupMembers()
+        if count == nil or count < 1 then
+            groupUnitsDirty = true
+            return nil
+        end
+    end
+    if not groupUnitsDirty
+        and groupUnitsInRaid == inRaid
+        and groupUnitsInGroup == inGroup
+        and groupUnitsCount == count then
+        return groupUnitsCache
+    end
     groupUnitsDirty = false
+    groupUnitsInRaid, groupUnitsInGroup, groupUnitsCount = inRaid, inGroup, count
     wipe(groupUnitsCache)
     groupUnitsCache[1] = "player"
-    groupUnitsCache[2] = "target"
-    groupUnitsCache[3] = "focus"
-    if IsInRaid() then
-        for i = 1, GetNumGroupMembers() do
+    if inRaid then
+        for i = 1, count do
             groupUnitsCache[#groupUnitsCache+1] = "raid"..i
         end
-    elseif IsInGroup() then
-        for i = 1, GetNumGroupMembers()-1 do
+    elseif inGroup then
+        for i = 1, count - 1 do
             groupUnitsCache[#groupUnitsCache+1] = "party"..i
         end
     end
@@ -2107,10 +2409,13 @@ local Evaluate
 -- ScheduleEvaluate
 -- =============================================================
 local evaluatePending = false
+local evaluateGeneration = 0
 local function ScheduleEvaluate(delay)
     if evaluatePending then return end
     evaluatePending = true
+    local generation = evaluateGeneration
     C_Timer.After(delay or 0, function()
+        if evaluateGeneration ~= generation then return end
         evaluatePending = false
         Evaluate()
     end)
@@ -2696,6 +3001,8 @@ local function HideUnprovenAlerts()
 end
 
 Evaluate = function()
+    evaluatePending = false
+    evaluateGeneration = evaluateGeneration + 1
     if coreState.exiting then HideUnprovenAlerts(); return end
     local evaluated = SafeCall("Evaluate", function()
         local db  = NHA.db
@@ -2704,6 +3011,7 @@ Evaluate = function()
             TeardownGameplayAudio()
             ClearDisplayWinner()
             if mod then
+                NHA.CancelModuleWork(mod)
                 if mod.ClearAllState then mod:ClearAllState() end
             end
             return
@@ -2769,12 +3077,36 @@ Evaluate = function()
             return
         end
 
-        if not IsInGroup() then
+        if SafeInGroup() ~= true then
+            TeardownGameplayAudio()
             ClearDisplayWinner()
             if mod.ClearAllState then mod:ClearAllState() end
             return
         end
-        if db.combatOnly ~= false and not UnitAffectingCombat("player") then
+        local inCombat = SafeInCombat()
+        local suppressed = ReadVehicleOverrideOrPetBattle()
+        if suppressed == false and inCombat ~= true then
+            suppressed = ReadOOCMountOrTaxi()
+        end
+        if suppressed ~= false then
+            TeardownGameplayAudio()
+            ClearDisplayWinner()
+            if mod.alerts and mod.state then
+                for _, alert in ipairs(mod.alerts) do
+                    mod.state[alert.key .. "Active"] = false
+                    mod.state[alert.key .. "WasActive"] = false
+                    mod.state[alert.key .. "Evidence"] = nil
+                end
+            end
+            if NHA.display then
+                for _, row in ipairs(NHA.display.alertRows) do
+                    row.textFS:Hide()
+                    if row.timerFS then row.timerFS:Hide() end
+                end
+            end
+            return
+        end
+        if db.combatOnly ~= false and inCombat ~= true then
             -- Preserve readiness latches while hiding out-of-combat alerts.
             ClearDisplayWinner()
             if mod.alerts and mod.state then
@@ -2857,6 +3189,14 @@ local coreEvents = {
     PLAYER_DEAD = true,
     PLAYER_ALIVE = true,
     SPELLS_CHANGED = true,
+    UNIT_ENTERED_VEHICLE = true,
+    UNIT_EXITED_VEHICLE = true,
+    UPDATE_OVERRIDE_ACTIONBAR = true,
+    PLAYER_MOUNT_DISPLAY_CHANGED = true,
+    PLAYER_CONTROL_LOST = true,
+    PLAYER_CONTROL_GAINED = true,
+    ZONE_CHANGED_NEW_AREA = true,
+    SPELL_DATA_LOAD_RESULT = true,
 }
 
 -- Replacing a key cancels its previous one-shot. Deactivation cancels all keys.
@@ -3024,21 +3364,18 @@ local function ResolveCharKey()
     if RegionalNames() ~= false then
         local uFirst, uSurname = SafeKeyCall(_G.UnitNameUnmodified, "player")
         local first, surname = Plain(uFirst), Plain(uSurname)
-        if not first or not surname then
-            local nFirst, nSurname = SafeKeyCall(UnitName, "player")
-            local fbFirst, fbSurname = Plain(nFirst), Plain(nSurname)
-            if fbFirst and fbSurname then
-                first, surname = fbFirst, fbSurname
-            else
-                first = first or fbFirst
-                surname = surname or fbSurname
-            end
-        end
         if first and surname then
             return first .. " " .. surname, first, surname, "regional"
         end
+        local nFirst, nSurname = SafeKeyCall(UnitName, "player")
+        local fbFirst, fbSurname = Plain(nFirst), Plain(nSurname)
+        if fbFirst and fbSurname then
+            return fbFirst .. " " .. fbSurname, fbFirst, fbSurname, "regional"
+        end
+        -- Never compose first name from one API call with surname from another.
+        local fallbackFirst = first or fbFirst
         local realm = PlainOrEmpty((SafeKeyCall(GetRealmName))) or ""
-        return (first or "?") .. " - " .. realm, first, nil, "session"
+        return (fallbackFirst or "?") .. " - " .. realm, fallbackFirst, nil, "session"
     end
     local name = Plain((SafeKeyCall(_G.UnitNameUnmodified, "player")))
         or Plain((SafeKeyCall(UnitName, "player")))
@@ -3104,6 +3441,7 @@ function NHA:InitDatabase()
     end
 
     local charKey, firstName, surname, keyMode = ResolveCharKey()
+    self.charKeyMode = keyMode
     if keyMode == "regional" and firstName and surname then
         MigrateRegionalProfileKey(sv, charKey, firstName)
     end
@@ -3264,7 +3602,7 @@ function NHA:ToggleTest()
         local ok, dead = pcall(UnitIsDeadOrGhost, "player")
         if coreState.dead or not ok or not IsAccessible(dead) or dead ~= false then return end
     end
-    if not coreState.testMode and InCombatLockdown and InCombatLockdown() then
+    if not coreState.testMode and SafeInCombatLockdown() then
         Msg(L["Test mode is unavailable during combat."])
         return
     end
@@ -3445,7 +3783,7 @@ function NHA:InitCommands()
         end
 
         if NHA.uiPanel then
-            if InCombatLockdown() then
+            if SafeInCombatLockdown() then
                 Msg(L["Can't open options during combat."])
                 return
             end
@@ -3461,7 +3799,7 @@ function NHA:InitCommands()
         AddonCompartmentFrame:RegisterAddon({
             text = "Nem: Healer Alerts", notCheckable = true,
             func = function()
-                if InCombatLockdown() then
+                if SafeInCombatLockdown() then
                     Msg(L["Can't open options during combat."])
                 elseif NHA.uiPanel then
                     NHA.uiPanel:Open()
@@ -3480,9 +3818,10 @@ local function _dbgClassLine(activeCls, modKey, enabled)
         .. "  enabled=" .. tostring(enabled))
 end
 local function _dbgGroupLine()
-    Msg("inGroup=" .. tostring(IsInGroup())
-        .. "  inRaid=" .. tostring(IsInRaid())
-        .. "  members=" .. tostring(GetNumGroupMembers()))
+    local inGroup, inRaid, members = SafeInGroup(), SafeInRaid(), SafeNumGroupMembers()
+    Msg("inGroup=" .. tostring(inGroup == nil and "unknown" or inGroup)
+        .. "  inRaid=" .. tostring(inRaid == nil and "unknown" or inRaid)
+        .. "  members=" .. tostring(members == nil and "unknown" or members))
 end
 function NHA:RunDebug()
     local db  = self.db
@@ -3981,14 +4320,14 @@ function NHA:BuildOptionsPanel()
     -- M9 / P1: Stretch 4-column priority legend strips evenly across full card width with 16px left/right margins
     local prioCard = panel:Card(audContent, {
         title    = L["Voice Queue Priority Reference"],
-        subtitle = L["Higher preempts lower · Generic SFX bypass queue"],
+        subtitle = L["Higher plays first when queued · Voice & SFX share pacing"],
     })
     prioCard:SetPoint("TOPLEFT", audCard, "BOTTOMLEFT", 0, -10)
     prioCard:SetPoint("TOPRIGHT", audCard, "BOTTOMRIGHT", 0, -10)
 
     local pb = prioCard.body
     local TIERS = {
-        { name = "CRITICAL (4)", desc = L["Preempts all"],    bar = { 0.94, 0.35, 0.35 }, title = { 1.0,  0.54, 0.54 } },
+        { name = "CRITICAL (4)", desc = L["First in queue"],  bar = { 0.94, 0.35, 0.35 }, title = { 1.0,  0.54, 0.54 } },
         { name = "HIGH (3)",     desc = L["Urgent / CC"],     bar = { 0.96, 0.68, 0.28 }, title = { 1.0,  0.76, 0.42 } },
         { name = "NORMAL (2)",   desc = L["Standard alerts"], bar = { 0.72, 0.78, 0.88 }, title = { 0.88, 0.91, 0.96 } },
         { name = "LOW (1)",      desc = L["Maintenance"],     bar = { 0.44, 0.50, 0.60 }, title = { 0.58, 0.64, 0.72 } },
@@ -4987,6 +5326,9 @@ local function WriteDiagnosticSnapshot(diag)
 end
 
 function NHA:OnLogin()
+    if not self.db or self.charKeyMode == "session" then
+        self:InitDatabase()
+    end
     activeClass = GetActiveClass()
 
     -- Published on NHA so spec modules can log through the same source tag.
@@ -5037,6 +5379,34 @@ local function HandleEvent(self, event, ...)
         return
     end
 
+    if event == "SPELL_DATA_LOAD_RESULT" then
+        local spellID, success = ...
+        if IsAccessible(spellID) and type(spellID) == "number"
+           and self._pendingSpellNameIDs and self._pendingSpellNameIDs[spellID] then
+            self._pendingSpellNameIDs[spellID] = nil
+            if IsAccessible(success) and success == true then
+                local activeMod = self.activeModule
+                if activeMod and activeMod.alerts then
+                    local changed = false
+                    for _, alert in ipairs(activeMod.alerts) do
+                        if alert.spellID == spellID and alert.spellLookupFailed then
+                            local prev = alert.spellName
+                            self:ResolveAlertSpellNames({ alert }, C_Spell, issecretvalue, true)
+                            if not alert.spellLookupFailed and alert.spellName ~= prev then
+                                changed = true
+                            end
+                        end
+                    end
+                    if changed then
+                        ApplyDisplaySettings()
+                        if self.RefreshOptionsPanel then self:RefreshOptionsPanel() end
+                    end
+                end
+            end
+        end
+        return true
+    end
+
     -- Above the activeModule guard: the controller runs with no spec loaded.
     if event == "ADDON_RESTRICTION_STATE_CHANGED" then
         local restrictionType, state = ...
@@ -5053,6 +5423,8 @@ local function HandleEvent(self, event, ...)
     local db  = self.db
 
     if event == "PLAYER_SPECIALIZATION_CHANGED" then
+        local unit = ...
+        if unit ~= nil and (not IsAccessible(unit) or unit ~= "player") then return true end
         StartLiveSpecRefresh()
         return
     end
@@ -5082,7 +5454,6 @@ local function HandleEvent(self, event, ...)
                 mod:OnEvent(db, event, ...)
             end
         end
-        ScheduleEvaluate()
         return
     end
 
@@ -5096,11 +5467,26 @@ local function HandleEvent(self, event, ...)
     if not mod then return end
     if coreState.dead and event ~= "PLAYER_DEAD" and event ~= "PLAYER_ALIVE" then return end
 
+    if event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
+        local unit = ...
+        if unit ~= nil and (not IsAccessible(unit) or unit ~= "player") then return true end
+        return
+    end
+
+    if event == "UPDATE_OVERRIDE_ACTIONBAR"
+    or event == "PLAYER_MOUNT_DISPLAY_CHANGED"
+    or event == "PLAYER_CONTROL_LOST"
+    or event == "PLAYER_CONTROL_GAINED"
+    or event == "ZONE_CHANGED_NEW_AREA"
+    or event == "PET_BATTLE_OPENING_START"
+    or event == "PET_BATTLE_OVER" then
+        return
+    end
+
     if event == "PLAYER_ENTERING_WORLD" then
         InvalidateGroupUnitsCache()
         ApplyDisplaySettings()
         if mod.OnEvent then mod:OnEvent(db, event, ...) end
-        ScheduleEvaluate()
         return
     end
 
@@ -5109,7 +5495,6 @@ local function HandleEvent(self, event, ...)
     or event == "GROUP_ROSTER_UPDATE" then
         InvalidateGroupUnitsCache()
         if mod.OnEvent then mod:OnEvent(db, event, ...) end
-        ScheduleEvaluate()
         return
     end
 
@@ -5134,7 +5519,6 @@ local function HandleEvent(self, event, ...)
     end
     if event == "PLAYER_ALIVE" then
         -- Life authority is reconciled by the outer event boundary, even without a module.
-        ScheduleEvaluate()
         return
     end
 
@@ -5146,20 +5530,15 @@ local function HandleEvent(self, event, ...)
     end
 
     if mod.OnEvent then
-        local handled, ignored = mod:OnEvent(db, event, ...)
-        if not handled then
-            ScheduleEvaluate()
-        end
+        local _, ignored = mod:OnEvent(db, event, ...)
         return ignored
-    else
-        ScheduleEvaluate()
     end
 end
 
 NHA:SetScript("OnEvent", function(self, event, ...)
     local CT = self.CooldownTracker
     CT.revision = (CT.revision or 0) + 1
-    CT.event, CT.eventToken = event, {}
+    CT.event, CT.eventToken = event, CT.revision
     CT.cooldownScope = event == "SPELL_UPDATE_COOLDOWN" and { ... } or nil
     CT.cooldownQualified = nil
     WildGrowthTraceEvent("before", event, ...)
@@ -5195,10 +5574,10 @@ NHA:SetScript("OnEvent", function(self, event, ...)
                 tracker.ready, tracker.known, tracker.readyAt = nil, false, 0
                 tracker.timingSource, tracker.currentCharges, tracker.observedMaxCharges = nil, nil, nil
                 tracker.cooldownObservation, tracker.cooldownIdentity = nil, nil
+                tracker.qualifiedGcdIdentity, tracker.qualifiedGcdStart, tracker.qualifiedGcdDuration = nil, nil, nil
                 tracker.sampled = true
             end
             CT:Reschedule(set)
-            ScheduleEvaluate()
         end
     end
     if set and (event == "SPELL_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_CHARGES"
@@ -5245,7 +5624,7 @@ NHA:RegisterEvent("ADDON_LOADED")
 NHA:RegisterEvent("PLAYER_LOGIN")
 NHA:RegisterEvent("PLAYER_LOGOUT")
 NHA:RegisterEvent("PLAYER_ENTERING_WORLD")
-NHA:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+NHA:RegisterUnitEvent("PLAYER_SPECIALIZATION_CHANGED", "player")
 NHA:RegisterEvent("PLAYER_TALENT_UPDATE")
 NHA:RegisterEvent("TRAIT_CONFIG_UPDATED")
 NHA:RegisterEvent("PLAYER_TARGET_CHANGED")
@@ -5256,5 +5635,18 @@ NHA:RegisterEvent("PLAYER_REGEN_ENABLED")
 NHA:RegisterEvent("SPELLS_CHANGED")
 NHA:RegisterEvent("PLAYER_DEAD")
 NHA:RegisterEvent("PLAYER_ALIVE")
+pcall(NHA.RegisterUnitEvent, NHA, "UNIT_ENTERED_VEHICLE", "player")
+pcall(NHA.RegisterUnitEvent, NHA, "UNIT_EXITED_VEHICLE", "player")
+pcall(NHA.RegisterEvent, NHA, "UPDATE_OVERRIDE_ACTIONBAR")
+pcall(NHA.RegisterEvent, NHA, "PLAYER_MOUNT_DISPLAY_CHANGED")
+pcall(NHA.RegisterEvent, NHA, "PLAYER_CONTROL_LOST")
+pcall(NHA.RegisterEvent, NHA, "PLAYER_CONTROL_GAINED")
+pcall(NHA.RegisterEvent, NHA, "ZONE_CHANGED_NEW_AREA")
+local petBattlesAPI = rawget(_G, "C_PetBattles")
+if type(petBattlesAPI) == "table" and type(petBattlesAPI.IsInBattle) == "function" then
+    pcall(NHA.RegisterEvent, NHA, "PET_BATTLE_OPENING_START")
+    pcall(NHA.RegisterEvent, NHA, "PET_BATTLE_OVER")
+end
+pcall(NHA.RegisterEvent, NHA, "SPELL_DATA_LOAD_RESULT")
 -- pcall: the .toc still lists pre-12.1 interfaces, where this event is unknown.
 pcall(NHA.RegisterEvent, NHA, "ADDON_RESTRICTION_STATE_CHANGED")

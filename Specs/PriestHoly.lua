@@ -11,6 +11,8 @@ local POM_ID = 41635             -- SpellID, alert label only
 local POM_CAST_ID = 33076        -- SpellID
 local HW_SERENITY_ID = 2050      -- SpellID
 local HW_SANCTIFY_ID = 34861     -- SpellID
+local SANCTIFY_NODE_ID = 82631   -- TalentID
+local SANCTIFY_ENTRY_ID = 103766 -- EntryID
 local ULTIMATE_SERENITY_NODE_ID = 82612
 local ULTIMATE_SERENITY_ENTRY_ID = 103745
 local ULTIMATE_SERENITY_SPELL_ID = 1246517
@@ -105,16 +107,21 @@ local PriestHoly = {
         "UNIT_SPELLCAST_SUCCEEDED", "SPELL_UPDATE_COOLDOWN",
         "SPELL_UPDATE_CHARGES", "SPELLS_CHANGED",
     },
+    unitEvents = { UNIT_SPELLCAST_SUCCEEDED = "player" },
 }
+
+-- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
+local KEEP_ON_CLEAR = { talents = true }
 
 local function RefreshTalents()
     -- A replacement is a spell-availability rule, independent of charge capacity.
     state.hasUltimateSerenity = Talents.Check(ULTIMATE_SERENITY_NODE_ID,
         ULTIMATE_SERENITY_ENTRY_ID, ULTIMATE_SERENITY_SPELL_ID)
+    state.hasSanctify = Talents.Check(SANCTIFY_NODE_ID, SANCTIFY_ENTRY_ID, HW_SANCTIFY_ID)
 end
 
 function PriestHoly:ClearAllState()
-    NHA.CancelModuleWork(self)
+    NHA.CancelModuleWork(self, KEEP_ON_CLEAR)
     for _, alert in ipairs(ALERTS) do
         state[alert.key .. "Active"] = false
         state[alert.key .. "WasActive"] = false
@@ -128,8 +135,14 @@ function PriestHoly:Evaluate(db)
         local key = alert.key
         local ready = false
         if db[key .. "Enabled"] then
-            if key == "sanctify" and state.hasUltimateSerenity ~= false then
-                if state.hasUltimateSerenity == nil then ready = nil end
+            if key == "sanctify" then
+                if state.hasUltimateSerenity == true or state.hasSanctify == false then
+                    ready = false
+                elseif state.hasUltimateSerenity == false and state.hasSanctify == true then
+                    ready = CT:IsReady(cooldowns[key])
+                else
+                    ready = nil
+                end
             else
                 ready = CT:IsReady(cooldowns[key])
             end

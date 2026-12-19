@@ -4,7 +4,6 @@ if not NHA then return end
 local ipairs              = ipairs
 local string_format       = string.format
 local GetTime              = GetTime
-local UnitAffectingCombat  = UnitAffectingCombat
 local C_Spell              = C_Spell
 local GetHaste             = GetHaste
 local issecretvalue        = NHA.issecretvalue
@@ -136,9 +135,11 @@ end
 -- GUID-dedup optimization (skip re-scanning the same person seen twice
 -- under different unit tokens).
 local function AnyMemberHasAura(spellId, alternateSpellId)
+    local units = NHA:GetGroupUnits()
+    if not units then return AURA_UNKNOWN end
     local seen = {}
     local sawUnknown = false
-    for _, unit in ipairs(NHA:GetGroupUnits()) do
+    for _, unit in ipairs(units) do
         local guid     = AA.SafeUnitGUID(unit)
         local canDedup = guid ~= nil
         if not canDedup or not seen[guid] then
@@ -310,10 +311,11 @@ end
 local BOL_Y        =  50
 local FAITH_Y       =  25
 local VIRTUE_Y      = FAITH_Y
-local HOLY_SHOCK_Y  = -50
+local PRISM_TOLL_Y  =   0
 local JUDGMENT_Y    = -25
+local HOLY_SHOCK_Y  = -50
 local HOLY_POWER_Y  = -75
-local PRISM_TOLL_ARMAMENTS_Y = 0
+local ARMAMENTS_Y   = -100
 
 local ALERTS = {
     {
@@ -407,7 +409,7 @@ local ALERTS = {
         text         = "* %s *",
         defaultColor = { r = 0.659, g = 0.333, b = 0.969 },  -- #A855F7
         hasTimer     = false,
-        yOffset      = PRISM_TOLL_ARMAMENTS_Y,
+        yOffset      = PRISM_TOLL_Y,
         defaultSound = "Paladin: Holy Prism",
         rank         = 7,
         priority     = NHA.VOICE_PRIO_NORMAL,
@@ -421,7 +423,7 @@ local ALERTS = {
         text         = "* %s *",
         defaultColor = { r = 0.180, g = 0.420, b = 1.000 },  -- #2E6BFF
         hasTimer     = false,
-        yOffset      = PRISM_TOLL_ARMAMENTS_Y,
+        yOffset      = PRISM_TOLL_Y,
         defaultSound = "Paladin: Divine Toll",
         noTest       = true,
         rank         = 8,
@@ -433,9 +435,8 @@ local ALERTS = {
         text         = "* HOLY ARMAMENTS *",
         defaultColor = { r = 0.580, g = 0.639, b = 0.722 },  -- #94A3B8
         hasTimer     = false,
-        yOffset      = PRISM_TOLL_ARMAMENTS_Y,
+        yOffset      = ARMAMENTS_Y,
         defaultSound = "Paladin: Holy Armaments",
-        noTest       = true,
         rank         = 9,
         priority     = NHA.VOICE_PRIO_NORMAL,
     },
@@ -512,6 +513,11 @@ PaladinHoly = {
         "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW",
         "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE",
     },
+    unitEvents = {
+        UNIT_POWER_FREQUENT = "player",
+        UNIT_MAXPOWER = "player",
+        UNIT_SPELLCAST_SUCCEEDED = "player",
+    },
 }
 
 -- Holy Power controls whether Prism is a useful recommendation, but it does not begin a
@@ -529,11 +535,14 @@ function PaladinHoly:OnAlertSoundPlayed(alertKey)
     if alertKey == "prism" then state.prismAudioArmed = false end
 end
 
+-- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
+local KEEP_ON_CLEAR = { talents = true }
+
 -- =============================================================
 -- ClearAllState
 -- =============================================================
 function PaladinHoly:ClearAllState()
-    NHA.CancelModuleWork(self)
+    NHA.CancelModuleWork(self, KEEP_ON_CLEAR)
     wipe(state.beaconSnapshot)
     state.bolActive           = false
     state.bolWasActive        = false
@@ -621,23 +630,16 @@ function PaladinHoly:Evaluate(db)
         state.hpActive = AH.EvalPowerCap(state.hpPowerState, HOLY_POWER_TYPE, "hp") == true
     else
         -- Prism and Toll still need resource evidence when its standalone alert is off.
-        local okCurrent, current = pcall(UnitPower, "player", HOLY_POWER_TYPE)
-        local okMaximum, maximum = pcall(UnitPowerMax, "player", HOLY_POWER_TYPE)
-        state.hpPowerState.current = okCurrent and SafeNum(current, nil) or nil
-        state.hpPowerState.max = okMaximum and SafeNum(maximum, nil) or nil
+        local cur, max = AH.ReadSafePower(HOLY_POWER_TYPE)
+        state.hpPowerState.current = cur
+        state.hpPowerState.max = max
         state.hpActive = false
         state.hpPowerState.wasCapped = false
     end
     Perf.Mark(state, "CORE")
 
     AH.UpdateReady(state, "prism", PowerGuarded(CooldownReady(db, "prism", state.prismTalented)))
-    local tollAvailable
-    if state.tollTalented == false or state.lightsmithActive == true then
-        tollAvailable = false
-    elseif state.tollTalented == true and state.lightsmithActive == false then
-        tollAvailable = true
-    end
-    AH.UpdateReady(state, "toll", PowerGuarded(CooldownReady(db, "toll", tollAvailable)))
+    AH.UpdateReady(state, "toll", PowerGuarded(CooldownReady(db, "toll", state.tollTalented)))
     AH.UpdateReady(state, "armaments", CooldownReady(db, "armaments", state.armamentsTalented))
     Perf.Mark(state, "COOLDOWNS")
 end
@@ -811,9 +813,10 @@ function PaladinHoly:OnEvent(db, event, ...)
     if event == "UNIT_AURA" then
         local unit = ...
         if issecretvalue(unit) then return true end
-        if unit ~= "player"
-            and not (UnitInParty and UnitInParty(unit))
-            and not (UnitInRaid and UnitInRaid(unit)) then return true, true end
+        if type(unit) ~= "string"
+            or (unit ~= "player" and not unit:match("^party%d+$") and not unit:match("^raid%d+$")) then
+            return true, true
+        end
         NHA.DeferForModule(self, "auras", 0.1, function() NHA.ScheduleEvaluate() end)
         return true
     end
@@ -847,8 +850,8 @@ function PaladinHoly:OnEvent(db, event, ...)
         local phase = event == "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW" and "glow-show" or "glow-hide"
         HSTraceGlow(phase, ...)
         ScheduleHSTraceRereads(phase)
-        -- Returning true keeps this observation-only event out of the evaluation path.
-        return true
+        -- Returning true, true keeps this observation-only event out of the evaluation path.
+        return true, true
     end
 
     if event == "SPELL_UPDATE_CHARGES" then
@@ -1005,7 +1008,7 @@ PaladinHoly.slashCommands = {
         NHA.Msg("  bolEnabled: "      .. tostring(db.bolEnabled))
         NHA.Msg("  faithEnabled: "    .. tostring(db.faithEnabled))
         NHA.Msg("  virtueEnabled: "   .. tostring(db.virtueEnabled))
-        NHA.Msg("  inCombat: "        .. tostring(UnitAffectingCombat("player")))
+        NHA.Msg("  inCombat: "        .. tostring(NHA.SafeInCombat()))
         NHA.Msg("  bolActive: "       .. tostring(state.bolActive))
         NHA.Msg("  faithActive: "     .. tostring(state.faithActive))
         NHA.Msg("  virtueActive: "    .. tostring(state.virtueActive))
@@ -1047,9 +1050,11 @@ PaladinHoly.slashCommands = {
             tostring(AnyMemberHasAura(BEACON_OF_LIGHT_ID)))
 
         local function CountAuraOnGroup(spellId)
+            local units = NHA:GetGroupUnits()
+            if not units then return "unknown (unreadable roster)" end
             local count, unknown = 0, 0
             local seen  = {}
-            for _, unit in ipairs(NHA:GetGroupUnits()) do
+            for _, unit in ipairs(units) do
                 local guid     = AA.SafeUnitGUID(unit)
                 local canDedup = guid ~= nil
                 if not canDedup or not seen[guid] then

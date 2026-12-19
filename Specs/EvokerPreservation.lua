@@ -321,8 +321,16 @@ EvokerPres = {
         "UNIT_MAXPOWER",
         "UNIT_SPELLCAST_SUCCEEDED",
     },
-    unitEvents = { UNIT_AURA = "player" },
+    unitEvents = {
+        UNIT_AURA = "player",
+        UNIT_POWER_FREQUENT = "player",
+        UNIT_MAXPOWER = "player",
+        UNIT_SPELLCAST_SUCCEEDED = "player",
+    },
 }
+
+-- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
+local KEEP_ON_CLEAR = { talents = true }
 
 -- =============================================================
 -- ClearAllState
@@ -345,7 +353,7 @@ function EvokerPres:ClearAllState()
     state.fbWasActive   = false
     state.essenceActive = false
     wipe(state.essenceState)
-    NHA.CancelModuleWork(self)
+    NHA.CancelModuleWork(self, KEEP_ON_CLEAR)
     state.taSpellID = TEMPORAL_ANOMALY_ID
     state.taKnown   = nil
     state.taDirty   = true

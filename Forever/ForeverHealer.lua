@@ -20,10 +20,11 @@ local modules = {}
 local function LabelVoice(class, sound, spellID)
     if not (sound and sound:find("^%a+: ")) then return end
     local className = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class]
-    local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(spellID)
-    if issecretvalue(info) or not info then return end
-    local spellName = info.name
-    if issecretvalue(spellName) or not spellName or spellName == "" or not className then return end
+    if not (C_Spell and C_Spell.GetSpellInfo) then return end
+    local ok, info = pcall(C_Spell.GetSpellInfo, spellID)
+    if not ok or issecretvalue(info) or type(info) ~= "table" then return end
+    local okName, spellName = pcall(function() return info.name end)
+    if not okName or issecretvalue(spellName) or type(spellName) ~= "string" or spellName == "" or not className then return end
     NHA.L:SetDefaultStrings({ [sound] = className .. ": " .. spellName })
 end
 
@@ -105,9 +106,10 @@ function Forever.NewHealerSpec(def)
         if not (spec.node and spec.entry and spec.ranks) then
             error(("Forever alert %q needs node, entry and ranks"):format(tostring(key)), 2)
         end
+        local upper = NHA._UpperUTF8 or string_upper
         local alert = {
             key = key, spellID = spec.spellID or spec.ranks[1],
-            spellFallback = spec.name, textSpellFallback = spec.textSpellFallback or string_upper(spec.name),
+            spellFallback = spec.name, textSpellFallback = spec.textSpellFallback or upper(spec.name),
             label = spec.label or "%s", text = spec.text or "* %s *",
             defaultColor = spec.color, hasTimer = false,
             yOffset = spec.yOffset, defaultSound = spec.sound,
@@ -138,10 +140,13 @@ function Forever.NewHealerSpec(def)
     for _, event in ipairs(BASE_EVENTS) do extraEvents[#extraEvents + 1] = event end
     for _, event in ipairs(def.extraEvents or {}) do extraEvents[#extraEvents + 1] = event end
 
+    local unitEvents = { UNIT_SPELLCAST_SUCCEEDED = "player" }
+    for event, unit in pairs(def.unitEvents or {}) do unitEvents[event] = unit end
+
     local mod = {
         class = def.class, specID = false, foreverSpecID = def.specID, specName = def.specName,
         ranks = rankLists, alerts = alerts, defaults = defaults, state = state,
-        extraEvents = extraEvents, isForever = true,
+        extraEvents = extraEvents, unitEvents = unitEvents, isForever = true,
     }
 
     local ctx = { mod = mod, state = state, cooldowns = cooldowns, alerts = byKey }

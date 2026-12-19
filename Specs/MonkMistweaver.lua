@@ -242,13 +242,17 @@ local MonkMW = {
         "PLAYER_TALENT_UPDATE",
         "TRAIT_CONFIG_UPDATED",
     },
+    unitEvents = { UNIT_SPELLCAST_SUCCEEDED = "player" },
 }
+
+-- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
+local KEEP_ON_CLEAR = { talents = true }
 
 -- =============================================================
 -- ClearAllState
 -- =============================================================
 function MonkMW:ClearAllState()
-    NHA.CancelModuleWork(self)
+    NHA.CancelModuleWork(self, KEEP_ON_CLEAR)
     state.rmcapWasActive = false
     state.rmcapActive       = false
     state.rskActive         = false

@@ -3,7 +3,7 @@
 ## Notes: Healer alerts for procs, cooldowns, and missing buffs. Part of the Nem suite.
 ## IconTexture: Interface\AddOns\NemHealerAlerts\Media\logo
 ## Author: Nemreaper
-## Version: 12.1.25
+## Version: 12.1.26
 ## SavedVariables: NemHealerAlertsSV, NemDiagnosticsDB
 ## X-License: MIT
 

@@ -186,11 +186,14 @@ local PriestDisc = {
         "UNIT_AURA", "UNIT_SPELLCAST_SUCCEEDED", "SPELL_UPDATE_COOLDOWN",
         "SPELL_UPDATE_CHARGES", "SPELLS_CHANGED",
     },
-    unitEvents = { UNIT_AURA = "player" },
+    unitEvents = { UNIT_AURA = "player", UNIT_SPELLCAST_SUCCEEDED = "player" },
 }
 
+-- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
+local KEEP_ON_CLEAR = { talents = true }
+
 function PriestDisc:ClearAllState()
-    NHA.CancelModuleWork(self)
+    NHA.CancelModuleWork(self, KEEP_ON_CLEAR)
     for _, alert in ipairs(ALERTS) do
         state[alert.key .. "Active"] = false
         state[alert.key .. "WasActive"] = false
