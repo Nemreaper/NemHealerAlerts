@@ -15,11 +15,17 @@ local REVERSION_ID         = 366155   -- SpellID, whitelisted; 2 charges / 9s re
 local MERITHRAS_BLESSING_ID = 1256581 -- SpellID; GetOverrideSpell(366155) returns it while the proc is active
 -- The empower cast, NOT the 355941 HoT it applies. Only the cast carries a
 -- cooldown; querying the HoT returns nothing and the alert never fires.
-local DREAM_BREATH_CAST_ID = 355936   -- SpellID
+local DREAM_BREATH_CAST_ID = 355936   -- SpellID; base Dream Breath (cat=2054)
+local DREAM_BREATH_FONT_ID = 382614   -- SpellID; Font of Magic override of Dream Breath
 local TEMPORAL_ANOMALY_ID  = 373861   -- SpellID; 15s CD
 local TEMPORAL_BARRIER_ID  = 1291636  -- SpellID; 15s CD, overrides Temporal Anomaly when talented
 local VERDANT_EMBRACE_ID   = 360995   -- SpellID; 24s CD
-local FIRE_BREATH_ID       = 357208   -- SpellID; 30s CD empower
+local FIRE_BREATH_ID       = 357208   -- SpellID; 30s CD empower (cat=2456)
+local FIRE_BREATH_FONT_ID  = 382266   -- SpellID; Font of Magic override of Fire Breath
+local STASIS_ID            = 370537   -- SpellID; Stasis
+local STASIS_RELEASE_ID    = 370564   -- SpellID; Stasis Release override while spells stored
+local STASIS_WINDOW_SEC    = 30
+local FLAMESHAPER_HERO_SPEC_ID = 37   -- HeroSpecID (TraitSubTreeID)
 
 local ESSENCE_POWER_TYPE = (Enum and Enum.PowerType and Enum.PowerType.Essence) or 19
 
@@ -64,10 +70,18 @@ local state = {
     merithraDirty          = false,
     taActive        = false,
     taWasActive     = false,
+    tbActive        = false,
+    tbWasActive     = false,
     veActive        = false,
     veWasActive     = false,
     fbActive        = false,
     fbWasActive     = false,
+    stasisActive    = false,
+    stasisWasActive = false,
+    stasisOverrideActive = nil,
+    stasisConsumedOverride = false,
+    stasisDirty     = false,
+    stasisExpire    = 0,
     essenceActive   = false,
     essenceState    = {},
 
@@ -75,18 +89,21 @@ local state = {
     -- never be collapsed into a real value; every consumer fails closed.
     taSpellID       = TEMPORAL_ANOMALY_ID,
     taKnown         = false,
+    hasFlameshaper  = nil,
 
 }
 
 local COOLDOWNS = {
-    db     = { spellID = DREAM_BREATH_CAST_ID, duration = DREAM_BREATH_BASE_CD },
+    db     = { spellID = DREAM_BREATH_CAST_ID, fallbackCooldownSpellID = DREAM_BREATH_FONT_ID,
+               duration = DREAM_BREATH_BASE_CD, mode = "charge-cap-multi" },
     revcap = { spellID = REVERSION_ID, duration = REVERSION_BASE_CD, chargeCapped = true },
     -- Merithra rides Reversion's charge pool, so one banked charge is enough to cast it.
     merithra = { spellID = MERITHRAS_BLESSING_ID, cooldownSpellID = REVERSION_ID,
                  duration = REVERSION_BASE_CD, mode = "charge-ready" },
     ta     = { spellID = TEMPORAL_ANOMALY_ID, duration = TEMPORAL_ANOMALY_BASE_CD },
     ve     = { spellID = VERDANT_EMBRACE_ID, duration = VERDANT_EMBRACE_BASE_CD, mode = "charge-cap-multi" },
-    fb     = { spellID = FIRE_BREATH_ID, duration = FIRE_BREATH_BASE_CD },
+    fb     = { spellID = FIRE_BREATH_ID, fallbackCooldownSpellID = FIRE_BREATH_FONT_ID,
+               duration = FIRE_BREATH_BASE_CD, mode = "charge-cap-multi" },
 }
 local cooldownSet = NHA.CooldownTracker:CreateSet(COOLDOWNS)
 local cooldowns = cooldownSet.trackers
@@ -137,10 +154,67 @@ local function ResolveMerithraOverride()
     state.merithraKnown    = true
 end
 
+local function ReadOverrideID(baseID)
+    if not (C_Spell and C_Spell.GetOverrideSpell) then return nil end
+    local ok, override = pcall(C_Spell.GetOverrideSpell, baseID)
+    if not ok then return nil end
+    local id = SafeNum(override, nil)
+    if not id or id <= 0 or id % 1 ~= 0 then return nil end
+    return id
+end
+
+local function SyncEmpowerOverride(tracker, baseID)
+    local id = ReadOverrideID(baseID)
+    if id and id ~= baseID then
+        tracker.overrideSpellID = id
+        tracker.cooldownSpellID = id
+    elseif id == baseID then
+        tracker.overrideSpellID = nil
+        tracker.cooldownSpellID = nil
+    end
+end
+
+local EvokerPres
+
+local function ResolveStasisOverride()
+    state.stasisDirty = false
+    local id = ReadOverrideID(STASIS_ID)
+    if id == nil then
+        state.stasisOverrideActive = nil
+        return
+    end
+    local active = (id == STASIS_RELEASE_ID)
+    if not active then
+        state.stasisConsumedOverride = false
+        state.stasisExpire = 0
+        state.stasisOverrideActive = false
+        return
+    end
+    if state.stasisConsumedOverride then
+        state.stasisOverrideActive = false
+        return
+    end
+    if state.stasisExpire == 0 or state.stasisExpire <= GetTime() then
+        state.stasisExpire = GetTime() + STASIS_WINDOW_SEC
+        NHA.DeferForModule(EvokerPres, "stasis-expiry", STASIS_WINDOW_SEC + 0.05, function()
+            NHA.ScheduleEvaluate()
+        end)
+    end
+    state.stasisOverrideActive = true
+end
+
 local function RefreshTalentState()
     ResolveTemporalSpell()
     cooldowns.ta.spellID = state.taSpellID
     ResolveMerithraOverride()
+    ResolveStasisOverride()
+    SyncEmpowerOverride(cooldowns.db, DREAM_BREATH_CAST_ID)
+    SyncEmpowerOverride(cooldowns.fb, FIRE_BREATH_ID)
+    local activeHero = NHA.Talents.ActiveHero()
+    state.hasFlameshaper = nil
+    if activeHero ~= nil then
+        state.hasFlameshaper = activeHero == FLAMESHAPER_HERO_SPEC_ID
+    end
 end
 
 local function SeedCooldowns()
@@ -148,7 +222,6 @@ local function SeedCooldowns()
 end
 
 -- Paired talent events replace one deferred refresh, canceled on deactivation.
-local EvokerPres
 local function ScheduleTalentRefresh()
     NHA.DeferForModule(EvokerPres, "talents", 0.5, function()
         RefreshTalentState()
@@ -161,7 +234,7 @@ end
 -- Alert Definitions
 -- =============================================================
 -- Merithra replaces Reversion, so the two are mutually exclusive and share one row.
-local REVERSION_Y = -25
+local REVERSION_Y = -30
 local MERITHRA_Y  = REVERSION_Y
 
 local ALERTS = {
@@ -174,10 +247,10 @@ local ALERTS = {
         text         = "* %s *",
         defaultColor = { r = 0.486, g = 1.000, b = 0.831 },  -- #7CFFD4
         hasTimer     = false,
-        yOffset      = 75,
+        yOffset      = 90,
         defaultSound = "Evoker: Dream Breath",
-        rank         = 5,
-        priority     = NHA.VOICE_PRIO_NORMAL,
+        rank         = 6,
+        priority     = NHA.VOICE_PRIO_HIGH,
     },
     {
         key          = "fb",
@@ -188,10 +261,10 @@ local ALERTS = {
         text         = "* %s *",
         defaultColor = { r = 1.000, g = 0.475, b = 0.259 },  -- #FF7942
         hasTimer     = false,
-        yOffset      = 50,
+        yOffset      = 60,
         defaultSound = "Evoker: Fire Breath",
-        rank         = 7,
-        priority     = NHA.VOICE_PRIO_LOW,
+        rank         = 8,
+        priority     = NHA.VOICE_PRIO_HIGH,
     },
     {
         key          = "ta",
@@ -202,10 +275,26 @@ local ALERTS = {
         text         = "* %s *",
         defaultColor = { r = 1.000, g = 0.816, b = 0.000 },  -- #FFD000
         hasTimer     = false,
-        yOffset      = 25,
+        yOffset      = 30,
         defaultSound = "Evoker: Temporal Anomaly",
-        rank         = 4,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        rank         = 5,
+        priority     = NHA.VOICE_PRIO_NORMAL,
+    },
+    {
+        key          = "tb",
+        spellID      = TEMPORAL_BARRIER_ID,
+        spellFallback = "Temporal Barrier",
+        textSpellFallback = "TEMPORAL BARRIER",
+        label        = "%s",
+        text         = "* %s *",
+        defaultColor = { r = 1.000, g = 0.816, b = 0.000 },  -- #FFD000
+        hasTimer     = false,
+        yOffset      = 30,
+        defaultSound = "Evoker: Temporal Barrier",
+        rank         = 5,
+        priority     = NHA.VOICE_PRIO_NORMAL,
+        trackerKey   = "ta",
+        noTest       = true,
     },
     {
         key          = "ve",
@@ -218,7 +307,7 @@ local ALERTS = {
         hasTimer     = false,
         yOffset      = 0,
         defaultSound = "Evoker: Verdant Embrace",
-        rank         = 6,
+        rank         = 7,
         priority     = NHA.VOICE_PRIO_NORMAL,
     },
     -- noTest keeps /nha test showing Reversion alone on the shared row.
@@ -233,8 +322,9 @@ local ALERTS = {
         hasTimer     = false,
         yOffset      = MERITHRA_Y,
         defaultSound = "Evoker: Merithra's Blessing",
-        rank         = 2,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        rank         = 3,
+        priority     = NHA.VOICE_PRIO_NORMAL,
+        pullMuteExempt = true,
         noTest       = true,
     },
     {
@@ -248,19 +338,36 @@ local ALERTS = {
         hasTimer     = false,
         yOffset      = REVERSION_Y,
         defaultSound = "Evoker: Reversion",
-        rank         = 3,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        rank         = 4,
+        priority     = NHA.VOICE_PRIO_CRITICAL,
     },
     {
         key          = "essence",
         label        = "Essence Capped",
         text         = "* SPEND ESSENCE *",
-        defaultColor = { r = 1.000, g = 0.200, b = 0.200 },  -- #FF3333
+        defaultColor = { r = 1.000, g = 0.439, b = 0.439 },  -- #FF7070
         hasTimer     = false,
-        yOffset      = -50,
+        yOffset      = -60,
         defaultSound = "Evoker: Spend Essence",
         rank         = 1,
         priority     = NHA.VOICE_PRIO_CRITICAL,
+        pullMuteExempt = true,
+    },
+    {
+        key          = "stasis",
+        spellID      = STASIS_RELEASE_ID,
+        spellFallback = "Stasis",
+        textSpellFallback = "STASIS RELEASE",
+        label        = "Stasis Release",
+        text         = "* RELEASE STASIS *",
+        defaultColor = { r = 0.251, g = 0.878, b = 0.816 },  -- #40E0D0
+        hasTimer     = true,
+        timerCycleSec = STASIS_WINDOW_SEC,
+        yOffset      = -90,
+        defaultSound = "Evoker: Stasis",
+        rank         = 2,
+        priority     = NHA.VOICE_PRIO_HIGH,
+        pullMuteExempt = true,
     },
 }
 
@@ -280,23 +387,33 @@ local DEFAULTS = {
     taEnabled            = true,
     taSoundEnabled       = true,
     taSoundName          = "Evoker: Temporal Anomaly",
-    veEnabled            = true,
+    tbEnabled            = true,
+    tbSoundEnabled       = true,
+    tbSoundName          = "Evoker: Temporal Barrier",
+    veEnabled            = false,
     veSoundEnabled       = true,
     veSoundName          = "Evoker: Verdant Embrace",
     fbEnabled            = true,
+    fbAllowNonFlameshaper = false,
     fbSoundEnabled       = true,
     fbSoundName          = "Evoker: Fire Breath",
     essenceEnabled       = true,
     essenceSoundEnabled  = true,
     essenceSoundName     = "Evoker: Spend Essence",
+    stasisEnabled        = true,
+    stasisSoundEnabled   = true,
+    stasisSoundName      = "Evoker: Stasis",
+    stasisTimerShown     = true,
     alertColors           = {
         db       = { r = 0.486, g = 1.000, b = 0.831 },  -- #7CFFD4
         fb       = { r = 1.000, g = 0.475, b = 0.259 },  -- #FF7942
         ta       = { r = 1.000, g = 0.816, b = 0.000 },  -- #FFD000
+        tb       = { r = 1.000, g = 0.816, b = 0.000 },  -- #FFD000
         ve       = { r = 0.373, g = 0.796, b = 1.000 },  -- #5FCBFF
         merithra = { r = 0.400, g = 0.898, b = 0.400 },  -- #66E566
         revcap   = { r = 0.000, g = 0.831, b = 0.671 },  -- #00D4AB
-        essence  = { r = 1.000, g = 0.200, b = 0.200 },  -- #FF3333
+        essence  = { r = 1.000, g = 0.439, b = 0.439 },  -- #FF7070
+        stasis   = { r = 0.251, g = 0.878, b = 0.816 },  -- #40E0D0
     },
 }
 
@@ -347,10 +464,18 @@ function EvokerPres:ClearAllState()
     state.merithraDirty          = true
     state.taActive      = false
     state.taWasActive   = false
+    state.tbActive      = false
+    state.tbWasActive   = false
     state.veActive      = false
     state.veWasActive   = false
     state.fbActive      = false
     state.fbWasActive   = false
+    state.stasisActive  = false
+    state.stasisWasActive = false
+    state.stasisOverrideActive = nil
+    state.stasisConsumedOverride = false
+    state.stasisDirty   = true
+    state.stasisExpire  = 0
     state.essenceActive = false
     wipe(state.essenceState)
     NHA.CancelModuleWork(self, KEEP_ON_CLEAR)
@@ -363,9 +488,9 @@ end
 -- =============================================================
 -- Cooldown readiness
 -- =============================================================
-local function EvaluateCooldown(key, enabled)
+local function EvaluateCooldown(key, enabled, trackerKey)
     local ready
-    if enabled == true then ready = NHA.CooldownTracker:IsReady(cooldowns[key])
+    if enabled == true then ready = NHA.CooldownTracker:IsReady(cooldowns[trackerKey or key])
     elseif enabled == false then ready = false end
     NHA.AlertHelpers.UpdateReady(state, key, ready)
 end
@@ -374,11 +499,30 @@ end
 -- Evaluate
 -- =============================================================
 function EvokerPres:Evaluate(db)
+    NHA.Perf.Begin(state)
     if state.taDirty then
         ResolveTemporalSpell()
         cooldowns.ta.spellID = state.taSpellID
     end
+    if state.hasFlameshaper == nil then
+        local activeHero = NHA.Talents.ActiveHero()
+        if activeHero ~= nil then
+            state.hasFlameshaper = activeHero == FLAMESHAPER_HERO_SPEC_ID
+        end
+    end
     EvaluateCooldown("db", db.dbEnabled)
+    local fbGate
+    if not db.fbEnabled then
+        fbGate = false
+    elseif db.fbAllowNonFlameshaper == true then
+        fbGate = true
+    elseif state.hasFlameshaper == nil then
+        fbGate = nil
+    else
+        fbGate = state.hasFlameshaper == true
+    end
+    EvaluateCooldown("fb", fbGate)
+    NHA.Perf.Mark(state, "BREATHS")
     -- Resolved here, once, so a burst of events costs one read of the freshest value.
     if state.merithraDirty then ResolveMerithraOverride() end
     -- One axis, one occupant: whichever spell the player actually has.
@@ -389,9 +533,31 @@ function EvokerPres:Evaluate(db)
     end
     EvaluateCooldown("revcap", db.revcapEnabled and reversion)
     EvaluateCooldown("merithra", db.merithraEnabled and merithra)
-    EvaluateCooldown("ta", db.taEnabled and state.taKnown)
+    NHA.Perf.Mark(state, "REVERSION")
+    local taGate, tbGate
+    if state.taKnown == true then
+        local isBarrier = (state.taSpellID == TEMPORAL_BARRIER_ID)
+        taGate = db.taEnabled and not isBarrier
+        tbGate = db.tbEnabled and isBarrier
+    elseif state.taKnown == false then
+        taGate, tbGate = false, false
+    end
+    EvaluateCooldown("ta", taGate, "ta")
+    EvaluateCooldown("tb", tbGate, "ta")
     EvaluateCooldown("ve", db.veEnabled)
-    EvaluateCooldown("fb", db.fbEnabled)
+    NHA.Perf.Mark(state, "TEMPORAL")
+
+    if state.stasisDirty then ResolveStasisOverride() end
+    local stasisReady = false
+    if db.stasisEnabled then
+        if state.stasisOverrideActive == nil then
+            stasisReady = nil
+        elseif state.stasisOverrideActive == true then
+            stasisReady = (state.stasisExpire == 0 or GetTime() < state.stasisExpire)
+        end
+    end
+    NHA.AlertHelpers.UpdateReady(state, "stasis", stasisReady)
+    NHA.Perf.Mark(state, "STASIS")
 
     if db.essenceEnabled then
         state.essenceActive = NHA.AlertHelpers.EvalPowerCap(
@@ -400,7 +566,7 @@ function EvokerPres:Evaluate(db)
         state.essenceActive = false
         state.essenceState.wasCapped = false
     end
-
+    NHA.Perf.Mark(state, "ESSENCE")
 end
 
 -- =============================================================
@@ -411,6 +577,12 @@ function EvokerPres:OnActivate(db)
     RefreshTalentState()
     NHA.CooldownTracker:ActivateSet(cooldownSet)
     SeedCooldowns()
+end
+
+function EvokerPres:BuildAlertOptions(content, db, helpers)
+    helpers.MakeToggle("Enable Fire Breath Outside Flameshaper",
+        function() return db.fbAllowNonFlameshaper == true end,
+        function(v) db.fbAllowNonFlameshaper = v end)
 end
 
 function EvokerPres:OnDeactivate()
@@ -424,7 +596,13 @@ end
 function EvokerPres:Debug(db)
     NHA.Msg("Evoker: temporal spell = " .. tostring(state.taSpellID)
         .. ", known = " .. tostring(state.taKnown)
+        .. ", tbActive = " .. tostring(state.tbActive)
         .. " (anomaly " .. TEMPORAL_ANOMALY_ID .. " / barrier " .. TEMPORAL_BARRIER_ID .. ")")
+    NHA.Msg("Evoker: hasFlameshaper = " .. tostring(state.hasFlameshaper)
+        .. ", fbAllowNonFlameshaper = " .. tostring(db and db.fbAllowNonFlameshaper))
+    NHA.Msg("Evoker: stasis active = " .. tostring(state.stasisActive)
+        .. ", override = " .. tostring(state.stasisOverrideActive)
+        .. ", expireIn = " .. tostring(state.stasisExpire > 0 and string.format("%.1f", state.stasisExpire - GetTime()) or "0"))
     NHA.Msg("Evoker: maxCharges VE = " .. tostring(cooldowns.ve.maxCharges)
         .. ", DB = " .. tostring(cooldowns.db.maxCharges)
         .. ", FB = " .. tostring(cooldowns.fb.maxCharges)
@@ -446,6 +624,9 @@ EvokerPres.slashCommands = {
     ["spelldump"] = function(mod, db)
         mod:Debug(db)
     end,
+    ["debug"] = function(mod, db)
+        mod:Debug(db)
+    end,
 }
 
 -- =============================================================
@@ -457,8 +638,9 @@ function EvokerPres:OnEvent(db, event, ...)
         -- Nothing evaluated here reads an ally's auras.
         if issecretvalue(unit) then return true end
         if unit ~= "player" then return true, true end
-        -- Merithra procs as a player buff, and the override chain is what names it.
+        -- Merithra and Stasis proc as player state, and the override chain names them.
         state.merithraDirty = true
+        state.stasisDirty = true
         NHA.ScheduleEvaluate()
         return true
     end
@@ -466,6 +648,7 @@ function EvokerPres:OnEvent(db, event, ...)
     if event == "SPELL_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_CHARGES" then
         -- The override can flip mid-combat, and these arrive far more often than SPELLS_CHANGED.
         state.merithraDirty = true
+        state.stasisDirty = true
         SeedCooldowns()
         NHA.ScheduleEvaluate()
         return true
@@ -493,10 +676,22 @@ function EvokerPres:OnEvent(db, event, ...)
             tracker = cooldowns.ta
         elseif spellID == VERDANT_EMBRACE_ID then
             tracker = cooldowns.ve
-        elseif spellID == DREAM_BREATH_CAST_ID then
+        elseif spellID == DREAM_BREATH_CAST_ID or spellID == DREAM_BREATH_FONT_ID
+            or (cooldowns.db.overrideSpellID and spellID == cooldowns.db.overrideSpellID) then
             tracker = cooldowns.db
-        elseif spellID == FIRE_BREATH_ID then
+        elseif spellID == FIRE_BREATH_ID or spellID == FIRE_BREATH_FONT_ID
+            or (cooldowns.fb.overrideSpellID and spellID == cooldowns.fb.overrideSpellID) then
             tracker = cooldowns.fb
+        elseif spellID == STASIS_RELEASE_ID then
+            state.stasisExpire = 0
+            state.stasisOverrideActive = false
+            state.stasisConsumedOverride = true
+            state.stasisDirty = false
+            return false
+        elseif spellID == STASIS_ID then
+            state.stasisConsumedOverride = false
+            state.stasisDirty = true
+            return false
         elseif spellID == REVERSION_ID or spellID == MERITHRAS_BLESSING_ID then
             -- One button, one charge pool: either cast spends from both trackers.
             NHA.CooldownTracker:Arm(cooldowns.revcap)
@@ -505,15 +700,18 @@ function EvokerPres:OnEvent(db, event, ...)
             state.merithraDirty = true
             return false
         else
+            state.stasisDirty = true
             return true
         end
         NHA.CooldownTracker:Arm(tracker)
+        state.stasisDirty = true
         return false
     end
 
     if event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" then
         state.taKnown = nil
         state.merithraKnown = false
+        state.hasFlameshaper = nil
         ScheduleTalentRefresh()
         return true
     end
@@ -530,6 +728,7 @@ function EvokerPres:OnEvent(db, event, ...)
         if not state.taKnown then ResolveTemporalSpell() end
         cooldowns.ta.spellID = state.taSpellID
         state.merithraDirty = true
+        state.stasisDirty = true
         SeedCooldowns()
         return false
     end
@@ -543,4 +742,5 @@ function EvokerPres:OnEvent(db, event, ...)
     return false
 end
 
+NHA.Perf.Attach(EvokerPres, { "BREATHS", "REVERSION", "TEMPORAL", "STASIS", "ESSENCE" })
 NHA:RegisterSpec("EVOKER_PRES", EvokerPres)

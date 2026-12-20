@@ -16,6 +16,8 @@ local SANCTIFY_ENTRY_ID = 103766 -- EntryID
 local ULTIMATE_SERENITY_NODE_ID = 82612
 local ULTIMATE_SERENITY_ENTRY_ID = 103745
 local ULTIMATE_SERENITY_SPELL_ID = 1246517
+local FLASH_HEAL_ID = 2061       -- SpellID
+local BENEDICTION_CAST_ID = 1262763 -- SpellID; override on Flash Heal while proc active
 
 -- Cast durations suppress stale evidence while the client commits its update.
 -- Only readable charge/cooldown evidence can establish readiness.
@@ -32,10 +34,27 @@ local state = {
     pomActive = false, pomWasActive = false,
     serenityActive = false, serenityWasActive = false,
     sanctifyActive = false, sanctifyWasActive = false,
+    benedictionActive = false, benedictionWasActive = false,
+    benedictionConsumedOverride = false,
     cooldowns = cooldowns,
 }
 
-local POM_Y, SERENITY_Y, SANCTIFY_Y = 50, 25, 0
+local function CheckBenedictionOverride()
+    if not (C_Spell and C_Spell.GetOverrideSpell) then return nil end
+    local ok, override = pcall(C_Spell.GetOverrideSpell, FLASH_HEAL_ID)
+    if not ok or issecretvalue(override) or type(override) ~= "number"
+        or override <= 0 or override % 1 ~= 0 then
+        return nil
+    end
+    if override ~= BENEDICTION_CAST_ID then
+        state.benedictionConsumedOverride = false
+        return false
+    end
+    if state.benedictionConsumedOverride then return false end
+    return true
+end
+
+local POM_Y, SERENITY_Y, SANCTIFY_Y, BENEDICTION_Y = 60, 30, 0, -30
 
 local ALERTS = {
     {
@@ -50,7 +69,7 @@ local ALERTS = {
         yOffset      = POM_Y,
         defaultSound = "Priest: Prayer of Mending",
         rank         = 1,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        priority     = NHA.VOICE_PRIO_NORMAL,
     },
     {
         key          = "serenity",
@@ -62,8 +81,8 @@ local ALERTS = {
         hasTimer     = false,
         yOffset      = SERENITY_Y,
         defaultSound = "Priest: Serenity",
-        rank         = 2,
-        priority     = NHA.VOICE_PRIO_NORMAL,
+        rank         = 3,
+        priority     = NHA.VOICE_PRIO_HIGH,
     },
     {
         key          = "sanctify",
@@ -75,8 +94,23 @@ local ALERTS = {
         hasTimer     = false,
         yOffset      = SANCTIFY_Y,
         defaultSound = "Priest: Sanctify",
-        rank         = 3,
+        rank         = 4,
+        priority     = NHA.VOICE_PRIO_HIGH,
+    },
+    {
+        key          = "benediction",
+        spellID      = BENEDICTION_CAST_ID,
+        spellFallback = "Benediction",
+        textSpellFallback = "BENEDICTION",
+        label        = "%s",
+        text         = "* %s *",
+        defaultColor = { r = 1.000, g = 0.851, b = 0.353 },  -- #FFD95A
+        hasTimer     = false,
+        yOffset      = BENEDICTION_Y,
+        defaultSound = "Priest: Benediction",
+        rank         = 2,
         priority     = NHA.VOICE_PRIO_NORMAL,
+        pullMuteExempt = true,
     },
 }
 
@@ -93,10 +127,14 @@ local DEFAULTS = {
     sanctifyEnabled       = true,
     sanctifySoundEnabled  = true,
     sanctifySoundName     = "Priest: Sanctify",
+    benedictionEnabled      = true,
+    benedictionSoundEnabled = true,
+    benedictionSoundName    = "Priest: Benediction",
     alertColors           = {
-        pom      = { r = 1.000, g = 0.961, b = 0.000 },  -- #FFF500
-        serenity = { r = 0.000, g = 1.000, b = 0.878 },  -- #00FFE0
-        sanctify = { r = 1.000, g = 0.600, b = 0.000 },  -- #FF9900
+        pom         = { r = 1.000, g = 0.961, b = 0.000 },  -- #FFF500
+        serenity    = { r = 0.000, g = 1.000, b = 0.878 },  -- #00FFE0
+        sanctify    = { r = 1.000, g = 0.600, b = 0.000 },  -- #FF9900
+        benediction = { r = 1.000, g = 0.851, b = 0.353 },  -- #FFD95A
     },
 }
 
@@ -104,10 +142,10 @@ local PriestHoly = {
     class = "PRIEST", specIndex = 2, specID = 257, specName = "Holy",
     alerts = ALERTS, defaults = DEFAULTS, state = state,
     extraEvents = {
-        "UNIT_SPELLCAST_SUCCEEDED", "SPELL_UPDATE_COOLDOWN",
+        "UNIT_AURA", "UNIT_SPELLCAST_SUCCEEDED", "SPELL_UPDATE_COOLDOWN",
         "SPELL_UPDATE_CHARGES", "SPELLS_CHANGED",
     },
-    unitEvents = { UNIT_SPELLCAST_SUCCEEDED = "player" },
+    unitEvents = { UNIT_AURA = "player", UNIT_SPELLCAST_SUCCEEDED = "player" },
 }
 
 -- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
@@ -126,6 +164,7 @@ function PriestHoly:ClearAllState()
         state[alert.key .. "Active"] = false
         state[alert.key .. "WasActive"] = false
     end
+    state.benedictionConsumedOverride = false
     CT:ResetSet(cooldownSet)
 end
 
@@ -143,6 +182,8 @@ function PriestHoly:Evaluate(db)
                 else
                     ready = nil
                 end
+            elseif key == "benediction" then
+                ready = CheckBenedictionOverride()
             else
                 ready = CT:IsReady(cooldowns[key])
             end
@@ -165,6 +206,14 @@ function PriestHoly:OnDeactivate()
 end
 
 function PriestHoly:OnEvent(db, event, ...)
+    if event == "UNIT_AURA" then
+        local unit = ...
+        if issecretvalue(unit) then return true end
+        if unit ~= "player" then return true, true end
+        NHA.ScheduleEvaluate()
+        return true
+    end
+
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, _, spellID = ...
         if not issecretvalue(unit) and unit ~= "player" then return true, true end
@@ -175,6 +224,12 @@ function PriestHoly:OnEvent(db, event, ...)
             NHA.ScheduleEvaluate()
             NHA.DeferForModule(self, "cast-settle", 0.11, function()
                 CT:SeedSet(cooldownSet)
+                NHA.ScheduleEvaluate()
+            end)
+        elseif spellID == BENEDICTION_CAST_ID then
+            state.benedictionConsumedOverride = true
+            NHA.ScheduleEvaluate()
+            NHA.DeferForModule(self, "benediction-settle", 0.11, function()
                 NHA.ScheduleEvaluate()
             end)
         end
@@ -210,11 +265,20 @@ PriestHoly.slashCommands = {
         NHA.Msg("  Ultimate Serenity: " .. tostring(state.hasUltimateSerenity))
         for _, alert in ipairs(ALERTS) do
             local tracker = cooldowns[alert.key]
-            NHA.Msg(string.format("  %s: active=%s known=%s charges=%s/%s",
-                alert.key, tostring(state[alert.key .. "Active"]), tostring(tracker.known),
-                tostring(tracker.currentCharges), tostring(tracker.maxCharges)))
+            if alert.key == "benediction" then
+                NHA.Msg(string.format("  benediction: active=%s override=%s consumed=%s",
+                    tostring(state.benedictionActive), tostring(CheckBenedictionOverride()),
+                    tostring(state.benedictionConsumedOverride)))
+            elseif tracker then
+                NHA.Msg(string.format("  %s: active=%s known=%s charges=%s/%s",
+                    alert.key, tostring(state[alert.key .. "Active"]), tostring(tracker.known),
+                    tostring(tracker.currentCharges), tostring(tracker.maxCharges)))
+            else
+                NHA.Msg(string.format("  %s: active=%s tracker=none",
+                    alert.key, tostring(state[alert.key .. "Active"])))
+            end
         end
     end,
 }
-Perf.Attach(PriestHoly, { "pom", "serenity", "sanctify" })
+Perf.Attach(PriestHoly, { "pom", "serenity", "sanctify", "benediction" })
 NHA:RegisterSpec("PRIEST_HOLY", PriestHoly)

@@ -11,15 +11,16 @@ NHA.Forever.NewHealerSpec({
         {
             key = "swiftmend", kind = "ready", name = "Swiftmend", ranks = SWIFTMEND,
             node = 104912, entry = 129572, cooldown = 15,  -- TalentID, EntryID
-            sound = "Druid: Swiftmend", priority = NHA.VOICE_PRIO_HIGH, rank = 3, yOffset = 0,
-            color = { r = 0.282, g = 0.396, b = 0.510 },       -- #485F82
-            savedColor = { r = 0.439, g = 0.580, b = 0.722 },  -- #7094B8
+            sound = "Druid: Swiftmend", priority = NHA.VOICE_PRIO_NORMAL, rank = 3, yOffset = 0,
+            color = { r = 0.490, g = 0.643, b = 0.800 },       -- #7DA4CC
+            savedColor = { r = 0.490, g = 0.643, b = 0.800 },  -- #7DA4CC
         },
         {
             key = "wg", kind = "ready", name = "Wild Growth", ranks = WILD_GROWTH,
             node = 104910, entry = 129570, cooldown = 6,   -- TalentID, EntryID
-            sound = "Druid: Wild Growth", priority = NHA.VOICE_PRIO_LOW, rank = 6, yOffset = -25,
-            color = { r = 0.651, g = 0.886, b = 0.180 },       -- #A6E22E
+            sound = "Druid: Wild Growth", priority = NHA.VOICE_PRIO_LOW, rank = 6, yOffset = -30,
+            defaultEnabled = false, defaultSoundEnabled = false,
+            color = { r = 0.714, g = 1.0, b = 0.0 },           -- #B6FF00
             savedColor = { r = 0.714, g = 1.0, b = 0.0 },      -- #B6FF00
         },
     },

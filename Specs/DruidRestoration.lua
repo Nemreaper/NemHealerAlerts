@@ -13,8 +13,20 @@ local LIFEBLOOM_ID = 33763
 local LB_DURATION        = 15.0
 -- A refresh carries over at most this much, and Expiring leads the predicted expiry by it.
 local LB_PANDEMIC_WINDOW = 4.5
-local REGROWTH_ID          = 8936
-local NATURES_SWIFTNESS_ID = 132158
+local REGROWTH_ID             = 8936
+local NATURES_SWIFTNESS_ID    = 132158
+local NATURES_SWIFTNESS_NODE  = 82050   -- TalentID
+local NATURES_SWIFTNESS_ENTRY = 103101  -- EntryID
+local NATURES_SWIFTNESS_CD    = 60.0
+local EFFLORESCENCE_ID        = 145205
+local EFFLORESCENCE_NODE      = 82057   -- TalentID
+local EFFLORESCENCE_ENTRY     = 103111  -- EntryID
+local EFFLORESCENCE_DURATION  = 30.0
+local OVERGROWTH_NODE_ID      = 82051   -- TalentID
+local OVERGROWTH_ENTRY_ID     = 103103  -- EntryID
+local OVERGROWTH_TALENT_ID    = 203651  -- SpellID
+local REBIRTH_ID              = 20484   -- SpellID; consumes Nature's Swiftness
+local ENTANGLING_ROOTS_ID     = 339     -- SpellID; consumes Nature's Swiftness
 
 local SPELL_SOTF              = 114108  -- SpellID, buff aura (not whitelisted); talent def = 158478 (live-verified 2026-05-27)
 local SOTF_NODE_ID            = 82055   -- TalentID
@@ -23,6 +35,7 @@ local SOTF_TALENT_SPELL_ID    = 158478  -- SpellID (talent definition; distinct 
 local TALENT_REPROBE_DELAY    = 0.5
 local WILD_GROWTH_ID          = 48438   -- SpellID; Node 82205, Entry 103283 (live-verified 2026-05-27)
 local SWIFTMEND_ID            = 18562   -- SpellID; Node 82047, Entry 103098 (live-verified 2026-05-27)
+local DREAMSURGE_SWIFTMEND_ID = 1320131 -- SpellID; 12.2 PTR2 Dreamsurge Swiftmend override (cat=1576)
 local SOTF_CONSUMER_IDS       = { [774]=true, [155777]=true, [8936]=true }
 local SOTF_BUFF_DURATION      = 15.0
 
@@ -53,6 +66,14 @@ local state = {
     sotfProcPending = false,
     sotfInstID      = nil,
     hasSOTFTalent   = false,
+    hasOvergrowthTalent = nil,
+    hasNSTalent     = nil,
+    hasEffloTalent  = nil,
+    dnsActive       = false,
+    dnsWasActive    = false,
+    effloActive     = false,
+    effloWasActive  = false,
+    effloExpire     = 0,
     wgActive      = false,
     wgWasReady    = false,
     wgOnRealCD    = false,
@@ -77,6 +98,11 @@ local DRUID_COOLDOWNS = {
         duration = SWIFTMEND_BASE_CD_SEC,
         mode = "charge-cap-multi",
     },
+    dns = {
+        spellID = NATURES_SWIFTNESS_ID,
+        duration = NATURES_SWIFTNESS_CD,
+        mode = "spell-ready",
+    },
 }
 
 local cooldownSet = NHA.CooldownTracker:CreateSet(DRUID_COOLDOWNS)
@@ -93,10 +119,10 @@ local SeedCooldowns
 -- =============================================================
 -- Alert Definitions
 -- =============================================================
-local SOTF_Y      =  25
+local SOTF_Y      =  30
 local SWIFTMEND_Y =   0
-local WG_Y        = -25
-local CAST_LB_Y   = -50
+local WG_Y        = -30
+local CAST_LB_Y   = -60
 local ALERTS = {
     {
         key          = "lb",
@@ -105,12 +131,14 @@ local ALERTS = {
         textSpellFallback = "LIFEBLOOM",
         label        = "%s Expiring",
         text         = "* %s EXPIRING *",
-        defaultColor = { r = 0.141, g = 0.631, b = 0.282 },
+        defaultColor = { r = 0.0,   g = 1.0,   b = 0.400 },  -- #00FF66
         hasTimer     = false,
+        inlineTimerField = "lbExpiry",
         yOffset      = CAST_LB_Y,
         defaultSound = "Druid: Lifebloom Expiring",
         rank         = 1,
         priority     = NHA.VOICE_PRIO_CRITICAL,
+        pullMuteExempt = true,
     },
     {
         key          = "castlb",
@@ -119,13 +147,14 @@ local ALERTS = {
         textSpellFallback = "LIFEBLOOM",
         label        = "Cast %s",
         text         = "* CAST %s *",
-        defaultColor = { r = 0.141, g = 0.631, b = 0.282 },  -- #24A148
+        defaultColor = { r = 0.0,   g = 1.0,   b = 0.400 },  -- #00FF66
         hasTimer     = false,
         yOffset      = CAST_LB_Y,
         noTest       = true, -- Mutually exclusive Lifebloom phases share their display slot.
         defaultSound = "Druid: Lifebloom Missing",
         rank         = 2,
-        priority     = NHA.VOICE_PRIO_CRITICAL,
+        priority     = NHA.VOICE_PRIO_HIGH,
+        pullMuteExempt = true,
     },
     {
         key          = "sotf",
@@ -134,12 +163,13 @@ local ALERTS = {
         textSpellFallback = "SOUL OF THE FOREST",
         label        = "%s",
         text         = "* %s *",
-        defaultColor = { r = 0.0,   g = 0.898, b = 0.753 },  -- #00E5C0
+        defaultColor = { r = 0.0,   g = 1.0,   b = 0.898 },  -- #00FFE5
         hasTimer     = false,
         yOffset      = SOTF_Y,
         defaultSound = "Druid: Soul of the Forest",
         rank         = 4,
         priority     = NHA.VOICE_PRIO_NORMAL,
+        pullMuteExempt = true,
     },
     {
         key          = "wg",
@@ -148,7 +178,7 @@ local ALERTS = {
         textSpellFallback = "WILD GROWTH",
         label        = "%s",
         text         = "* %s *",
-        defaultColor = { r = 0.651, g = 0.886, b = 0.180 },  -- #A6E22E
+        defaultColor = { r = 0.714, g = 1.0,   b = 0.0   },  -- #B6FF00
         hasTimer     = false,
         yOffset      = WG_Y,
         defaultSound = "Druid: Wild Growth",
@@ -162,12 +192,41 @@ local ALERTS = {
         textSpellFallback = "SWIFTMEND",
         label        = "%s",
         text         = "* %s *",
-        defaultColor = { r = 0.282, g = 0.396, b = 0.510 },  -- #485F82 blued gunmetal
+        defaultColor = { r = 0.490, g = 0.643, b = 0.800 },  -- #7DA4CC calibrated blued slate
         hasTimer     = false,
         yOffset      = SWIFTMEND_Y,
         defaultSound = "Druid: Swiftmend",
         rank         = 3,
+        priority     = NHA.VOICE_PRIO_NORMAL,
+    },
+    {
+        key          = "dns",
+        spellID      = NATURES_SWIFTNESS_ID,
+        spellFallback = "Nature's Swiftness",
+        textSpellFallback = "NATURE'S SWIFTNESS",
+        label        = "%s",
+        text         = "* %s *",
+        defaultColor = { r = 0.796, g = 1.000, b = 0.302 },  -- #CBFF4D
+        hasTimer     = false,
+        yOffset      = -90,
+        defaultSound = "Druid: Nature's Swiftness",
+        rank         = 5,
         priority     = NHA.VOICE_PRIO_HIGH,
+    },
+    {
+        key          = "efflo",
+        spellID      = EFFLORESCENCE_ID,
+        spellFallback = "Efflorescence",
+        textSpellFallback = "EFFLORESCENCE",
+        label        = "%s",
+        text         = "* %s *",
+        defaultColor = { r = 0.200, g = 0.851, b = 0.451 },  -- #33D973
+        hasTimer     = false,
+        yOffset      = -120,
+        defaultSound = "Druid: Efflorescence",
+        rank         = 7,
+        priority     = NHA.VOICE_PRIO_LOW,
+        pullMuteExempt = true,
     },
 
 }
@@ -182,7 +241,7 @@ local DEFAULTS = {
     sotfEnabled         = true,
     sotfSoundEnabled    = true,
     sotfSoundName       = "Druid: Soul of the Forest",
-    wgEnabled           = true,
+    wgEnabled           = false,
     wgSoundEnabled      = true,
     wgSoundName         = "Druid: Wild Growth",
     castlbEnabled       = true,
@@ -191,23 +250,40 @@ local DEFAULTS = {
     swiftmendEnabled        = true,
     swiftmendSoundEnabled   = true,
     swiftmendSoundName      = "Druid: Swiftmend",
+    dnsEnabled          = true,
+    dnsSoundEnabled     = true,
+    dnsSoundName        = "Druid: Nature's Swiftness",
+    effloEnabled        = false,
+    effloSoundEnabled   = true,
+    effloSoundName      = "Druid: Efflorescence",
     lbAlertText         = nil,
     castlbAlertText     = nil,
     sotfAlertText       = nil,
     wgAlertText         = nil,
     swiftmendAlertText  = nil,
+    dnsAlertText        = nil,
+    effloAlertText      = nil,
     alertColors         = {
         lb        = { r = 0.0,   g = 1.0,   b = 0.400 },
         castlb    = { r = 0.0,   g = 1.0,   b = 0.400 },
         sotf      = { r = 0.0,   g = 1.0,   b = 0.898 },
         wg        = { r = 0.714, g = 1.0,   b = 0.0   },
-        swiftmend = { r = 0.439, g = 0.580, b = 0.722 },  -- #7094B8 lighter blued for live
+        swiftmend = { r = 0.490, g = 0.643, b = 0.800 },  -- #7DA4CC calibrated blued slate
+        dns       = { r = 0.796, g = 1.000, b = 0.302 },  -- #CBFF4D
+        efflo     = { r = 0.200, g = 0.851, b = 0.451 },  -- #33D973
     },
 }
 
 -- Talent identity gates only the proc alerts. Charge capacity comes from the live API.
 local function CheckSOTFTalent()
     return NHA.Talents.Check(SOTF_NODE_ID, SOTF_ENTRY_ID, SOTF_TALENT_SPELL_ID)
+end
+
+local function RefreshDruidTalents()
+    state.hasSOTFTalent       = CheckSOTFTalent()
+    state.hasOvergrowthTalent = NHA.Talents.Check(OVERGROWTH_NODE_ID, OVERGROWTH_ENTRY_ID, OVERGROWTH_TALENT_ID)
+    state.hasNSTalent         = NHA.Talents.Check(NATURES_SWIFTNESS_NODE, NATURES_SWIFTNESS_ENTRY, NATURES_SWIFTNESS_ID)
+    state.hasEffloTalent      = NHA.Talents.Check(EFFLORESCENCE_NODE, EFFLORESCENCE_ENTRY, EFFLORESCENCE_ID)
 end
 
 local function GetWGDuration()
@@ -246,6 +322,7 @@ end
 
 local function ClearSwiftmendOverride()
     state.swOverrideID = nil
+    cooldowns.swiftmend.overrideSpellID = nil
     ClearSwiftmendSentOverride()
 end
 
@@ -254,8 +331,10 @@ local function RefreshSwiftmendOverride()
     if overrideID == nil then return nil end
     if overrideID ~= SWIFTMEND_ID then
         state.swOverrideID = overrideID
+        cooldowns.swiftmend.overrideSpellID = overrideID
     else
         state.swOverrideID = nil
+        cooldowns.swiftmend.overrideSpellID = nil
     end
     return overrideID
 end
@@ -276,7 +355,7 @@ end
 local function IsSwiftmendCast(spellID, castGUID)
     local priorOverride = state.swOverrideID
     local liveOverride = RefreshSwiftmendOverride()
-    if spellID == SWIFTMEND_ID then
+    if spellID == SWIFTMEND_ID or spellID == DREAMSURGE_SWIFTMEND_ID then
         ClearSwiftmendSentOverride()
         return true
     end
@@ -622,6 +701,11 @@ function DruidResto:ClearAllState()
     state.swiftmendActive   = false
     state.swWasReady        = false
     state.swLastCastAt      = 0
+    state.dnsActive         = false
+    state.dnsWasActive      = false
+    state.effloActive       = false
+    state.effloWasActive    = false
+    state.effloExpire       = 0
     state.castlbActive      = false
     state.lbActive          = false
     if preserveReminder then
@@ -691,6 +775,26 @@ function DruidResto:Evaluate(db)
     state.swiftmendActive = swReady == true
     NHA.Perf.Mark(state, "SM")
 
+    local dnsReady = false
+    if db.dnsEnabled then
+        if state.hasNSTalent == nil then
+            dnsReady = nil
+        elseif state.hasNSTalent == true then
+            dnsReady = NHA.CooldownTracker:IsReady(cooldowns.dns)
+        end
+    end
+    NHA.AlertHelpers.UpdateReady(state, "dns", dnsReady)
+
+    local effloReady = false
+    if db.effloEnabled then
+        if state.hasEffloTalent == nil then
+            effloReady = nil
+        elseif state.hasEffloTalent == true then
+            effloReady = (state.effloExpire == 0 or GetTime() >= state.effloExpire)
+        end
+    end
+    NHA.AlertHelpers.UpdateReady(state, "efflo", effloReady)
+
     -- PlayAlertSound order: highest priority first.
     if state.lbActive and not state.lbReminderAnnounced then
         NHA:PlayAlertSound("lb")
@@ -726,7 +830,7 @@ function DruidResto:OnActivate(db)
     ClearSwiftmendOverride()
     ResetLBReminder()
     NHA:ResolveAlertSpellNames(ALERTS, C_Spell, issecretvalue)
-    state.hasSOTFTalent        = CheckSOTFTalent()
+    RefreshDruidTalents()
     RefreshLifebloomKnown()
     NHA.CooldownTracker:ActivateSet(cooldownSet)
     SeedCooldowns()
@@ -803,9 +907,10 @@ function DruidResto:OnEvent(db, event, ...)
     or event == "SPELLS_CHANGED" then
         if event == "SPELLS_CHANGED" then
             RefreshLifebloomKnown()
-            -- A cancelled or early talent re-probe must not leave Soul of the Forest unknown.
-            if state.hasSOTFTalent == nil then
-                state.hasSOTFTalent = CheckSOTFTalent()
+            -- A cancelled or early talent re-probe must not leave any Druid talent flag unknown.
+            if state.hasSOTFTalent == nil or state.hasOvergrowthTalent == nil
+                or state.hasNSTalent == nil or state.hasEffloTalent == nil then
+                RefreshDruidTalents()
                 if state.hasSOTFTalent then UpdateSOTFForPlayer() end
             end
         end
@@ -838,10 +943,27 @@ function DruidResto:OnEvent(db, event, ...)
         if not issecretvalue(unit) and type(unit) == "string" and unit == "player"
            and not issecretvalue(spellID) and type(spellID) == "number" then
             if spellID == NATURES_SWIFTNESS_ID then
-                state.lbOvergrowthArmed = true
+                NHA.CooldownTracker:Arm(cooldowns.dns)
+                if state.hasOvergrowthTalent ~= false then
+                    state.lbOvergrowthArmed = true
+                end
+                NHA.ScheduleEvaluate()
             elseif spellID == REGROWTH_ID and state.lbOvergrowthArmed then
                 state.lbOvergrowthArmed = false
-                RecordOvergrowthRegrowth(TakeLBSentTarget(spellID, castGUID))
+                if state.hasOvergrowthTalent == true then
+                    RecordLBCast(TakeLBSentTarget(spellID, castGUID))
+                elseif state.hasOvergrowthTalent == nil then
+                    RecordOvergrowthRegrowth(TakeLBSentTarget(spellID, castGUID))
+                end
+            elseif (spellID == REBIRTH_ID or spellID == ENTANGLING_ROOTS_ID) and state.lbOvergrowthArmed then
+                state.lbOvergrowthArmed = false
+            end
+            if spellID == EFFLORESCENCE_ID then
+                state.effloExpire = GetTime() + EFFLORESCENCE_DURATION
+                NHA.DeferForModule(self, "efflo-expiry", EFFLORESCENCE_DURATION + 0.05, function()
+                    NHA.ScheduleEvaluate()
+                end)
+                NHA.ScheduleEvaluate()
             end
             if spellID == WILD_GROWTH_ID then
                 state.wgActive   = false
@@ -918,6 +1040,9 @@ function DruidResto:OnEvent(db, event, ...)
     or event == "TRAIT_CONFIG_UPDATED" then
         ClearSwiftmendSentOverride()
         state.hasSOTFTalent          = nil
+        state.hasOvergrowthTalent    = nil
+        state.hasNSTalent            = nil
+        state.hasEffloTalent         = nil
         state.sotfProcPending        = false
         state.sotfActive             = false
         state.sotfExpire             = 0
@@ -925,7 +1050,7 @@ function DruidResto:OnEvent(db, event, ...)
         state.sotfInstID             = nil
         SeedCooldowns()
         NHA.DeferForModule(self, "talents", TALENT_REPROBE_DELAY, function()
-            state.hasSOTFTalent          = CheckSOTFTalent()
+            RefreshDruidTalents()
             if state.hasSOTFTalent then UpdateSOTFForPlayer() end
             RefreshLifebloomKnown()
             SeedCooldowns()
@@ -937,7 +1062,7 @@ function DruidResto:OnEvent(db, event, ...)
     if event == "PLAYER_ENTERING_WORLD" then
         ClearSwiftmendSentOverride()
         state.sotfProcPending        = false
-        state.hasSOTFTalent          = CheckSOTFTalent()
+        RefreshDruidTalents()
         RefreshLifebloomKnown()
         UpdateSOTFForPlayer()
         SeedCooldowns()
@@ -1019,6 +1144,19 @@ DruidResto.slashCommands = {
         local tracker = cooldowns.wg
         NHA.Msg(string_format("Wild Growth: active=%s duration=%s readyAt=%s",
             tostring(state.wgActive), tostring(tracker.duration), tostring(tracker.readyAt)))
+    end,
+
+    ["debug"] = function(self, db)
+        NHA.Msg("|cffffd700Restoration Druid Debug:|r")
+        NHA.Msg(string_format("  talents: sotf=%s overgrowth=%s ns=%s efflo=%s",
+            tostring(state.hasSOTFTalent), tostring(state.hasOvergrowthTalent),
+            tostring(state.hasNSTalent), tostring(state.hasEffloTalent)))
+        NHA.Msg(string_format("  dns: active=%s known=%s readyAt=%s",
+            tostring(state.dnsActive), tostring(cooldowns.dns.known), tostring(cooldowns.dns.readyAt)))
+        NHA.Msg(string_format("  efflo: active=%s expireIn=%.1f",
+            tostring(state.effloActive), state.effloExpire > 0 and math.max(0, state.effloExpire - GetTime()) or 0))
+        NHA.Msg(string_format("  lb: active=%s castlb=%s expiry=%s",
+            tostring(state.lbActive), tostring(state.castlbActive), tostring(state.lbExpiry)))
     end,
 
 

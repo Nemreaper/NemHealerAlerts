@@ -11,7 +11,7 @@ NHA.Forever.NewHealerSpec({
         {
             key = "pom", kind = "ready", name = "Prayer of Mending", ranks = PRAYER_OF_MENDING,
             node = 105851, entry = 130580, cooldown = 10,  -- TalentID, EntryID
-            sound = "Priest: Prayer of Mending", priority = NHA.VOICE_PRIO_HIGH, rank = 1, yOffset = 50,
+            sound = "Priest: Prayer of Mending", priority = NHA.VOICE_PRIO_NORMAL, rank = 1, yOffset = 60,
             color = { r = 1.000, g = 0.961, b = 0.000 },  -- #FFF500
         },
         {

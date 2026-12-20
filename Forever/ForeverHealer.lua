@@ -112,13 +112,15 @@ function Forever.NewHealerSpec(def)
             spellFallback = spec.name, textSpellFallback = spec.textSpellFallback or upper(spec.name),
             label = spec.label or "%s", text = spec.text or "* %s *",
             defaultColor = spec.color, hasTimer = false,
+            inlineTimerField = spec.inlineTimerField,
             yOffset = spec.yOffset, defaultSound = spec.sound,
             rank = spec.rank, priority = spec.priority,
+            pullMuteExempt = spec.pullMuteExempt,
         }
         alerts[index] = alert
         byKey[key] = spec
-        defaults[key .. "Enabled"] = true
-        defaults[key .. "SoundEnabled"] = true
+        defaults[key .. "Enabled"] = spec.defaultEnabled ~= false
+        defaults[key .. "SoundEnabled"] = spec.defaultSoundEnabled ~= false
         defaults[key .. "SoundName"] = spec.sound
         LabelVoice(def.class, spec.sound, spec.ranks[1])
         defaults.alertColors[key] = spec.savedColor or spec.color
@@ -192,17 +194,32 @@ function Forever.NewHealerSpec(def)
     function mod:Evaluate(db)
         Perf.Begin(state)
         local healer = Gate.IsHealer() == true
+        if def.Evaluate then def.Evaluate(ctx, db, healer) end
         for _, key in ipairs(readyAlerts) do
             local ready = false
-            if healer and db[key .. "Enabled"] then ready = ctx.SpellReady(key) end
+            if healer and db[key .. "Enabled"] then
+                if def.SuppressReady and def.SuppressReady(ctx, db, healer, key) then
+                    ready = false
+                else
+                    ready = ctx.SpellReady(key)
+                end
+            end
             AH.UpdateReady(state, key, ready)
             Perf.Mark(state, key)
         end
-        if def.Evaluate then def.Evaluate(ctx, db, healer) end
     end
+
+    local function RefreshVoiceLabels()
+        for _, spec in pairs(byKey) do
+            LabelVoice(def.class, spec.sound, spec.ranks[1])
+        end
+    end
+
+    mod.RefreshVoiceLabels = RefreshVoiceLabels
 
     function mod:OnActivate()
         NHA:ResolveAlertSpellNames(alerts, C_Spell, issecretvalue)
+        RefreshVoiceLabels()
         RefreshRanks()
         self:RefreshTalents()
         CT:ActivateSet(cooldownSet)
@@ -242,7 +259,14 @@ function Forever.NewHealerSpec(def)
             end
             return true
         end
-        if event == "SPELLS_CHANGED" then spellbookSeen = true end
+        if event == "SPELLS_CHANGED" then
+            spellbookSeen = true
+            RefreshVoiceLabels()
+        end
+        if event == "SPELL_DATA_LOAD_RESULT" then
+            RefreshVoiceLabels()
+            return true
+        end
         if def.OnEvent then
             local handled, ignored = def.OnEvent(ctx, db, event, ...)
             if handled then return true, ignored end

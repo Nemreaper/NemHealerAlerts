@@ -55,6 +55,16 @@ local function SafeInGroup()
     return ReadPlainBool(rawget(_G, "IsInGroup"))
 end
 
+function NHA.IsActiveDelve()
+    local partyInfo = rawget(_G, "C_PartyInfo")
+    if not IsAccessible(partyInfo) or type(partyInfo) ~= "table" then return false end
+    local fn = rawget(partyInfo, "IsDelveInProgress")
+    if not IsAccessible(fn) or type(fn) ~= "function" then return false end
+    local ok, active = pcall(fn)
+    if not ok or not IsAccessible(active) or type(active) ~= "boolean" then return false end
+    return active == true
+end
+
 local function SafeInRaid()
     return ReadPlainBool(rawget(_G, "IsInRaid"))
 end
@@ -169,7 +179,7 @@ local function WildGrowthTraceEvent(phase, event, ...)
     end
 end
 
-local NHA_VERSION = "v12.1.26"
+local NHA_VERSION = "v12.1.27"
 
 -- =============================================================
 -- Error Isolation
@@ -216,10 +226,10 @@ local UPPER_UTF8_2BYTE = {
     ["\197\169"] = "\197\168", ["\197\171"] = "\197\170", ["\197\173"] = "\197\172", ["\197\175"] = "\197\174",
     ["\197\177"] = "\197\176", ["\197\179"] = "\197\178", ["\197\181"] = "\197\180", ["\197\183"] = "\197\182",
     ["\197\186"] = "\197\185", ["\197\188"] = "\197\187", ["\197\190"] = "\197\189", ["\197\191"] = "\083",
-    -- Latin Extended-B (87)
+    -- Latin Extended-B (88)
     ["\198\128"] = "\201\131", ["\198\131"] = "\198\130", ["\198\133"] = "\198\132", ["\198\136"] = "\198\135",
     ["\198\140"] = "\198\139", ["\198\146"] = "\198\145", ["\198\149"] = "\199\182", ["\198\153"] = "\198\152",
-    ["\198\154"] = "\200\189", ["\198\158"] = "\200\160", ["\198\161"] = "\198\160", ["\198\163"] = "\198\162",
+    ["\198\154"] = "\200\189", ["\198\155"] = "\234\159\156", ["\198\158"] = "\200\160", ["\198\161"] = "\198\160", ["\198\163"] = "\198\162",
     ["\198\165"] = "\198\164", ["\198\168"] = "\198\167", ["\198\173"] = "\198\172", ["\198\176"] = "\198\175",
     ["\198\180"] = "\198\179", ["\198\182"] = "\198\181", ["\198\185"] = "\198\184", ["\198\189"] = "\198\188",
     ["\198\191"] = "\199\183", ["\199\133"] = "\199\132", ["\199\134"] = "\199\132", ["\199\136"] = "\199\135",
@@ -463,8 +473,10 @@ local BUNDLED_SOUNDS = {
     ["Water Drop"]                  = NHA_MEDIA .. "WaterDrop.ogg",
 
     ["Druid: Abundance"]            = NHA_MEDIA .. "druid_resto_abundance.ogg",
+    ["Druid: Efflorescence"]        = NHA_MEDIA .. "druid_resto_efflorescence.ogg",
     ["Druid: Lifebloom Expiring"]   = NHA_MEDIA .. "druid_resto_lifebloom_expiring.ogg",
     ["Druid: Lifebloom Missing"]    = NHA_MEDIA .. "druid_resto_lifebloom_missing.ogg",
+    ["Druid: Nature's Swiftness"]   = NHA_MEDIA .. "druid_resto_natures_swiftness.ogg",
     ["Druid: Soul of the Forest"]   = NHA_MEDIA .. "druid_resto_sotf.ogg",
     ["Druid: Swiftmend"]            = NHA_MEDIA .. "druid_resto_swiftmend.ogg",
     ["Druid: Tree of Life"]         = NHA_MEDIA .. "druid_resto_tree_of_life.ogg",
@@ -476,6 +488,7 @@ local BUNDLED_SOUNDS = {
     ["Monk: Rushing Wind Kick"]     = NHA_MEDIA .. "monk_mw_rushing_wind_kick.ogg",
     ["Monk: Thunder Focus Tea"]     = NHA_MEDIA .. "monk_mw_thunder_focus_tea.ogg",
 
+    ["Priest: Benediction"]         = NHA_MEDIA .. "priest_holy_benediction.ogg",
     ["Priest: Entropic Rift"]       = NHA_MEDIA .. "priest_disc_entropic_rift.ogg",
     ["Priest: Mind Blast"]          = NHA_MEDIA .. "priest_disc_mind_blast.ogg",
     ["Priest: Penance"]             = NHA_MEDIA .. "priest_disc_penance.ogg",
@@ -488,6 +501,8 @@ local BUNDLED_SOUNDS = {
     ["Priest: Void Shield"]         = NHA_MEDIA .. "priest_disc_void_shield.ogg",
 
     ["Shaman: Ancestral Swiftness"]  = NHA_MEDIA .. "shaman_resto_ancestral_swiftness.ogg",
+    ["Shaman: Downpour"]             = NHA_MEDIA .. "shaman_resto_downpour.ogg",
+    ["Shaman: Earth Shield"]         = NHA_MEDIA .. "shaman_resto_earth_shield.ogg",
     ["Shaman: Healing Rain"]         = NHA_MEDIA .. "shaman_resto_healing_rain.ogg",
     ["Shaman: Healing Stream Totem"] = NHA_MEDIA .. "shaman_resto_healing_stream_totem.ogg",
     ["Shaman: Nature's Swiftness"]   = NHA_MEDIA .. "shaman_resto_natures_swiftness.ogg",
@@ -495,6 +510,7 @@ local BUNDLED_SOUNDS = {
     ["Shaman: Stormstream Totem"]    = NHA_MEDIA .. "shaman_resto_stormstream_totem.ogg",
     ["Shaman: Surging Totem"]        = NHA_MEDIA .. "shaman_resto_surging_totem.ogg",
     ["Shaman: Unleash Life"]         = NHA_MEDIA .. "shaman_resto_unleash_life.ogg",
+    ["Shaman: Water Shield"]         = NHA_MEDIA .. "shaman_resto_water_shield.ogg",
 
     ["Paladin: Beacon of Faith"]    = NHA_MEDIA .. "paladin_holy_beacon_of_faith.ogg",
     ["Paladin: Beacon of Light"]    = NHA_MEDIA .. "paladin_holy_beacon_of_light.ogg",
@@ -511,7 +527,9 @@ local BUNDLED_SOUNDS = {
     ["Evoker: Merithra's Blessing"] = NHA_MEDIA .. "evoker_pres_merithras_blessing.ogg",
     ["Evoker: Reversion"]           = NHA_MEDIA .. "evoker_pres_reversion.ogg",
     ["Evoker: Spend Essence"]       = NHA_MEDIA .. "evoker_pres_spend_essence.ogg",
+    ["Evoker: Stasis"]              = NHA_MEDIA .. "evoker_pres_stasis.ogg",
     ["Evoker: Temporal Anomaly"]    = NHA_MEDIA .. "evoker_pres_temporal_anomaly.ogg",
+    ["Evoker: Temporal Barrier"]    = NHA_MEDIA .. "evoker_pres_temporal_barrier.ogg",
     ["Evoker: Verdant Embrace"]     = NHA_MEDIA .. "evoker_pres_verdant_embrace.ogg",
 }
 
@@ -557,6 +575,8 @@ end
 -- unchanged; it stays the SavedVariables key.
 local TTS_DISPLAY = {
     ["Druid: Abundance"]             = { class = "DRUID",   spellID = 207383 },
+    ["Druid: Efflorescence"]         = { class = "DRUID",   spellID = 145205 },
+    ["Druid: Nature's Swiftness"]    = { class = "DRUID",   spellID = 132158 },
     ["Druid: Soul of the Forest"]    = { class = "DRUID",   spellID = 114108 },
     ["Druid: Swiftmend"]             = { class = "DRUID",   spellID = 18562 },
     ["Druid: Wild Growth"]           = { class = "DRUID",   spellID = 48438 },
@@ -565,6 +585,7 @@ local TTS_DISPLAY = {
     ["Monk: Rising Sun Kick"]        = { class = "MONK",    spellID = 107428 },
     ["Monk: Rushing Wind Kick"]      = { class = "MONK",    spellID = 467307 },
     ["Monk: Thunder Focus Tea"]      = { class = "MONK",    spellID = 116680 },
+    ["Priest: Benediction"]          = { class = "PRIEST",  spellID = 1262763 },
     ["Priest: Entropic Rift"]        = { class = "PRIEST",  spellID = 447444 },
     ["Priest: Mind Blast"]           = { class = "PRIEST",  spellID = 8092 },
     ["Priest: Penance"]              = { class = "PRIEST",  spellID = 47540 },
@@ -575,11 +596,14 @@ local TTS_DISPLAY = {
     ["Priest: Serenity"]             = { class = "PRIEST",  spellID = 2050 },
     ["Priest: Void Shield"]          = { class = "PRIEST",  spellID = 1253593 },
     ["Shaman: Ancestral Swiftness"]  = { class = "SHAMAN",  spellID = 443454 },
+    ["Shaman: Downpour"]             = { class = "SHAMAN",  spellID = 462603 },
+    ["Shaman: Earth Shield"]         = { class = "SHAMAN",  spellID = 974 },
     ["Shaman: Healing Stream Totem"] = { class = "SHAMAN",  spellID = 5394 },
     ["Shaman: Nature's Swiftness"]   = { class = "SHAMAN",  spellID = 378081 },
     ["Shaman: Riptide"]              = { class = "SHAMAN",  spellID = 61295 },
     ["Shaman: Stormstream Totem"]    = { class = "SHAMAN",  spellID = 1267016 },
     ["Shaman: Unleash Life"]         = { class = "SHAMAN",  spellID = 73685 },
+    ["Shaman: Water Shield"]         = { class = "SHAMAN",  spellID = 52127 },
     ["Paladin: Beacon of Faith"]     = { class = "PALADIN", spellID = 156910 },
     ["Paladin: Beacon of Light"]     = { class = "PALADIN", spellID = 53563 },
     ["Paladin: Beacon of Virtue"]    = { class = "PALADIN", spellID = 200025 },
@@ -594,7 +618,9 @@ local TTS_DISPLAY = {
     ["Evoker: Fire Breath"]          = { class = "EVOKER",  spellID = 357208 },
     ["Evoker: Merithra's Blessing"]  = { class = "EVOKER",  spellID = 1256581 },
     ["Evoker: Reversion"]            = { class = "EVOKER",  spellID = 366155 },
+    ["Evoker: Stasis"]               = { class = "EVOKER",  spellID = 370537 },
     ["Evoker: Temporal Anomaly"]     = { class = "EVOKER",  spellID = 373861 },
+    ["Evoker: Temporal Barrier"]     = { class = "EVOKER",  spellID = 1291636 },
     ["Evoker: Verdant Embrace"]      = { class = "EVOKER",  spellID = 360995 },
 }
 
@@ -898,6 +924,7 @@ local CORE_DEFAULTS = {
     enabled          = true,
     combatOnly       = true,
     voiceEnabled     = true,
+    muteReadyOnPull  = true,
     flash            = true,
     flashStyle       = "pulse",
     fontSize         = 25,
@@ -999,11 +1026,14 @@ function NHA.SanitizeImportedProfile(input)
             local colors, count = {}, 0
             for alertKey, color in pairs(value) do
                 count = count + 1
-                if count > 128 or not alertKeys[alertKey] or type(color) ~= "table" then return nil end
-                local r, g, b = color.r, color.g, color.b
-                if not IsFiniteProfileNumber(r) or not IsFiniteProfileNumber(g) or not IsFiniteProfileNumber(b)
-                   or r < 0 or r > 1 or g < 0 or g > 1 or b < 0 or b > 1 then return nil end
-                colors[alertKey] = { r = r, g = g, b = b }
+                if count > 128 then return nil end
+                if alertKeys[alertKey] then
+                    if type(color) ~= "table" then return nil end
+                    local r, g, b = color.r, color.g, color.b
+                    if not IsFiniteProfileNumber(r) or not IsFiniteProfileNumber(g) or not IsFiniteProfileNumber(b)
+                       or r < 0 or r > 1 or g < 0 or g > 1 or b < 0 or b > 1 then return nil end
+                    colors[alertKey] = { r = r, g = g, b = b }
+                end
             end
             clean.alertColors = colors
         elseif expected == "offsets" then
@@ -1011,9 +1041,12 @@ function NHA.SanitizeImportedProfile(input)
             local offsets, count = {}, 0
             for alertKey, offset in pairs(value) do
                 count = count + 1
-                if count > 128 or not alertKeys[alertKey] or not IsFiniteProfileNumber(offset)
-                   or offset ~= math_floor(offset) or offset < -400 or offset > 400 then return nil end
-                offsets[alertKey] = offset
+                if count > 128 then return nil end
+                if alertKeys[alertKey] then
+                    if not IsFiniteProfileNumber(offset)
+                       or offset ~= math_floor(offset) or offset < -400 or offset > 400 then return nil end
+                    offsets[alertKey] = offset
+                end
             end
             clean.alertOffsets = offsets
         elseif expected then
@@ -1560,11 +1593,15 @@ do
         tracker.observedMaxCharges = maximum
         -- A single charge has a separate cooldown/cast path. Never synthesize its cap.
         if maximum == 1 then return false, maximum end
-        local rawCurrent, active = Field(info, "currentCharges"), Field(info, "isActive")
+        local curOK, rawCurrentVal = pcall(function() return info.currentCharges end)
+        local currentIsSecret = curOK and (issecretvalue(rawCurrentVal)
+            or (rawCurrentVal ~= nil and not IsAccessible(rawCurrentVal)))
+        local rawCurrent = (curOK and IsAccessible(rawCurrentVal)) and rawCurrentVal or nil
+        local active = Field(info, "isActive")
         local current = Number(rawCurrent)
-        -- A malformed readable count contradicts the record; unlike a protected
-        -- count, it must not fall through to recharge activity as positive proof.
-        if type(rawCurrent) == "number" and (not current or current < 0
+        -- Only a genuinely secret/protected count may fall through to recharge activity.
+        -- A readable nil, non-number, NaN, out-of-range, or non-integer count fails closed.
+        if not currentIsSecret and (not current or current < 0
             or current > maximum or current % 1 ~= 0) then return false end
         local ready
         if current then
@@ -1597,7 +1634,7 @@ do
         local id, base, category, recovery = Number(scope[1]), Number(scope[2]), Number(scope[3]), Number(scope[4])
         local function Matches(value)
             return value and (value == tracker.spellID or value == tracker.cooldownSpellID
-                or value == tracker.fallbackCooldownSpellID)
+                or value == tracker.fallbackCooldownSpellID or value == tracker.overrideSpellID)
         end
         if Matches(id) or Matches(base) then return true, true end
         local allNil = true
@@ -2121,17 +2158,93 @@ local voice = {
     combatStartUsed = false,
     perAlertLast    = {},
     lastStart       = nil,
+    generation      = 0,
 }
 
 -- Both modes defer requests until evaluation succeeds. Observed edges, pending intent,
 -- visual ownership and successful announcements are separate; UNKNOWN never rearms speech.
 local voiceDefer = {
-    armed      = false,
-    asked      = {},
-    lastWinner = nil,
-    episodes = {},
-    allowed = false,
+    armed           = false,
+    asked           = {},
+    lastWinner      = nil,
+    episodes        = {},
+    pullMuted       = {},
+    allowed         = false,
+    tieBreakYielded = false,
 }
+
+-- E1 pull-mute + E14 cross-addon voice coordination grouped in one table to stay
+-- well below Lua 5.1's 200 file-scope local variable ceiling.
+local VoiceCoord = {
+    PEERS = {
+        { global = "NemPetAlerts",  precedence = 4 },
+        { global = "NemTankAlerts", precedence = 3 },
+        { global = "NemDPSAlerts",  precedence = 1 },
+    },
+    SELF_PRECEDENCE   = 2,
+    MAX_RESERVE_SEC   = 15.0,
+    TIEBREAK_DEFER_SEC = 0.05,
+    CRITICAL_GAP_SEC  = 0.15,
+    reservations      = {},
+    tieBreakYielded   = {},
+}
+
+function VoiceCoord.PlainNumber(value)
+    if not IsAccessible(value) or type(value) ~= "number" then return nil end
+    if value ~= value or value == math.huge or value == -math.huge then return nil end
+    return value
+end
+
+function VoiceCoord.ResolveTracker(mod, alert)
+    local cooldowns = mod and mod.state and mod.state.cooldowns
+    if type(cooldowns) ~= "table" or not alert then return nil end
+    return cooldowns[alert.trackerKey or alert.key]
+end
+
+function VoiceCoord.IsPullMuteExempt(mod, alert, tracker)
+    if not alert or alert.pullMuteExempt == true then return true end
+    if not tracker then return true end
+    if tracker.mode == "charge-cap" then return true end
+    if tracker.mode == "charge-cap-multi" and tracker.observedMaxCharges and tracker.observedMaxCharges >= 2 then
+        return true
+    end
+    return false
+end
+
+function VoiceCoord.IsTrackerProvenReadyPrePull(tracker, now)
+    if not tracker then return false end
+    if tracker.ready == true then return true end
+    local single = tracker.mode == "spell-ready" or tracker.singleObserved
+    if single and tracker.timingSource == "cooldown" and tracker.readyAt
+        and tracker.readyAt > 0 and tracker.readyAt <= now then
+        return true
+    end
+    return false
+end
+
+function VoiceCoord.CapturePullReadyState()
+    wipe(voiceDefer.pullMuted)
+    local db, mod = NHA.db, NHA.activeModule
+    if not db or db.muteReadyOnPull == false or not mod or not mod.alerts or not mod.state then return end
+    local now = VoiceCoord.PlainNumber(GetTime()) or 0
+    for _, alert in ipairs(mod.alerts) do
+        local key = alert.key
+        local tracker = VoiceCoord.ResolveTracker(mod, alert)
+        if not VoiceCoord.IsPullMuteExempt(mod, alert, tracker) then
+            local alreadyReady = mod.state[key .. "Active"] == true
+                or VoiceCoord.IsTrackerProvenReadyPrePull(tracker, now)
+            if alreadyReady then
+                voiceDefer.pullMuted[key] = true
+                local ep = voiceDefer.episodes[key]
+                if ep and not ep.announced then
+                    ep.pending = false
+                    ep.announced = true
+                    ep.pullMuted = true
+                end
+            end
+        end
+    end
+end
 
 local _voicePrioCaches = setmetatable({}, { __mode = "k" })
 
@@ -2183,11 +2296,73 @@ end
 function NHA:OnVoiceCombatStart()
     voice.combatStart     = GetTime()
     voice.combatStartUsed = false
+    VoiceCoord.CapturePullReadyState()
 end
 
 function NHA:OnVoiceCombatEnd()
     voice.combatStart     = 0
     voice.combatStartUsed = false
+    wipe(voiceDefer.pullMuted)
+end
+
+function VoiceCoord.PeerDeferDeadline(now, myPriority, allowTieBreak)
+    local activeDeadline, tieBreakDeadline
+    for _, entry in ipairs(VoiceCoord.PEERS) do
+        local peer = rawget(_G, entry.global)
+        if IsAccessible(peer) and type(peer) == "table" then
+            local method = rawget(peer, "GetManagedVoiceStateV1")
+            if IsAccessible(method) and type(method) == "function" then
+                local ok, pstate = pcall(method, peer)
+                if ok and IsAccessible(pstate) and type(pstate) == "table"
+                    and getmetatable(pstate) == nil then
+                    local major = VoiceCoord.PlainNumber(rawget(pstate, "apiMajor"))
+                    local active = rawget(pstate, "active")
+                    local deadline = VoiceCoord.PlainNumber(rawget(pstate, "busyUntil"))
+                    local generation = VoiceCoord.PlainNumber(rawget(pstate, "generation"))
+                    if major == 1 and IsAccessible(active) and type(active) == "boolean"
+                        and deadline and generation and generation % 1 == 0 then
+                        if active then
+                            local res = VoiceCoord.reservations[entry.global]
+                            if not res or res.owner ~= peer or res.generation ~= generation then
+                                res = {
+                                    owner = peer,
+                                    generation = generation,
+                                    deadline = math_min(deadline, now + VoiceCoord.MAX_RESERVE_SEC),
+                                }
+                                VoiceCoord.reservations[entry.global] = res
+                            end
+                            local clamped = math_min(deadline, res.deadline)
+                            if clamped > now and (not activeDeadline or clamped > activeDeadline) then
+                                activeDeadline = clamped
+                            end
+                        elseif allowTieBreak then
+                            local peerPending = VoiceCoord.PlainNumber(rawget(pstate, "pendingPriority"))
+                            if peerPending and peerPending > 0 then
+                                if peerPending > myPriority
+                                    or (peerPending == myPriority and entry.precedence > VoiceCoord.SELF_PRECEDENCE) then
+                                    local prev = VoiceCoord.tieBreakYielded[entry.global]
+                                    if not (prev and prev.owner == peer and prev.generation == generation
+                                        and prev.pending == peerPending) then
+                                        VoiceCoord.tieBreakYielded[entry.global] = {
+                                            owner = peer,
+                                            generation = generation,
+                                            pending = peerPending,
+                                        }
+                                        tieBreakDeadline = now + VoiceCoord.TIEBREAK_DEFER_SEC
+                                    end
+                                end
+                            else
+                                VoiceCoord.tieBreakYielded[entry.global] = nil
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if activeDeadline then return activeDeadline, "active" end
+    if tieBreakDeadline then return tieBreakDeadline, "tiebreak" end
+    return nil, nil
 end
 
 -- A successful start owns its clip tail even when the host returns no stop handle.
@@ -2203,6 +2378,8 @@ local function _voiceStart(path, alertKey, priority, rank, now, markWindow)
     voice.expectedEnd = now + GetVoiceClipDuration(path)
     voice.perAlertLast[alertKey] = now
     voice.lastStart = now
+    voice.generation = (voice.generation or 0) + 1
+    voiceDefer.tieBreakYielded = false
     if markWindow then voice.combatStartUsed = true end
     return true
 end
@@ -2210,9 +2387,23 @@ end
 local function _voiceTryPlay(path, alertKey, priority, rank)
     local now = GetTime()
     _voiceTick()
-    local deadline = math_max(voice.expectedEnd,
-        voice.lastStart and voice.lastStart + VOICE_START_INTERVAL or 0,
-        voice.perAlertLast[alertKey] and voice.perAlertLast[alertKey] + VOICE_COOLDOWN_SECONDS or 0)
+    local deadline
+    if priority == VOICE_PRIO_CRITICAL then
+        deadline = (voice.expectedEnd and voice.expectedEnd > 0)
+            and (voice.expectedEnd + VoiceCoord.CRITICAL_GAP_SEC) or 0
+    else
+        deadline = math_max(voice.expectedEnd,
+            voice.lastStart and voice.lastStart + VOICE_START_INTERVAL or 0,
+            voice.perAlertLast[alertKey] and voice.perAlertLast[alertKey] + VOICE_COOLDOWN_SECONDS or 0)
+    end
+    local peerDeadline, peerReason = VoiceCoord.PeerDeferDeadline(
+        now, priority or VOICE_PRIO_NORMAL, not voiceDefer.tieBreakYielded)
+    if peerReason == "active" and peerDeadline then
+        deadline = math_max(deadline, peerDeadline)
+    elseif peerReason == "tiebreak" and peerDeadline and now >= deadline then
+        voiceDefer.tieBreakYielded = true
+        return false, peerDeadline
+    end
     if now < deadline then return false, deadline end
     return _voiceStart(path, alertKey, priority, rank, now, false)
 end
@@ -2428,10 +2619,11 @@ NHA.ScheduleEvaluate = ScheduleEvaluate
 -- =============================================================
 local function CreateDisplay()
     local db = NHA.db
+    local UI = ns.UI
 
     local f = CreateFrame("Frame", "NemHealerAlertsFrame", UIParent,
         BackdropTemplateMixin and "BackdropTemplate" or nil)
-    f:SetSize(900, 160)
+    f:SetSize(900, 240)
     f:SetPoint(db.point or "CENTER", ResolveRelativeFrame(db),
                db.relativePoint or "CENTER", db.x or 0, db.y or 180)
     f:SetFrameStrata("HIGH")
@@ -2439,69 +2631,70 @@ local function CreateDisplay()
     f:SetMovable(true)
     f:EnableMouse(false)
 
-    local mover = CreateFrame("Frame", "NemHealerAlertsMoverFrame", f,
-        BackdropTemplateMixin and "BackdropTemplate" or nil)
-    mover:SetAllPoints(f)
-    mover:SetFrameStrata("DIALOG")
-    mover:SetClampedToScreen(true)
-    mover:EnableMouse(true)
-    mover:RegisterForDrag("LeftButton")
-    if mover.SetBackdrop then
-        mover:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-        mover:SetBackdropColor(0.05, 0.05, 0.05, 0.65)
-        local br, bg, bb = GetClassTheme()
-        mover:SetBackdropBorderColor(br, bg, bb, 0.9)
+    local mover
+    if UI and UI.CreateMoverFrame then
+        mover = UI.CreateMoverFrame(f, {
+            name          = "NemHealerAlertsMoverFrame",
+            target        = f,
+            frameParent   = f,
+            title         = L["Alert frame unlocked. Drag to reposition."],
+            width         = 900,
+            height        = 240,
+            minHeight     = 80,
+            defaultY      = CORE_DEFAULTS.y,
+            strata        = "DIALOG",
+            fontPath      = ResolveUIFont(),
+            theme         = GetClassTheme,
+            snapThreshold = 3,
+            minY          = -400,
+            maxY          = 400,
+            canDrag       = function() return coreState.unlocked end,
+            onDragStop    = function(point, relativeToName, relativePoint, x, y)
+                NHA.db.point         = point
+                NHA.db.relativeTo    = relativeToName or "UIParent"
+                NHA.db.relativePoint = relativePoint
+                NHA.db.x             = x
+                NHA.db.y             = y
+                if NHA.RefreshPreview then NHA.RefreshPreview() end
+            end,
+        })
+    else
+        mover = CreateFrame("Frame", "NemHealerAlertsMoverFrame", f,
+            BackdropTemplateMixin and "BackdropTemplate" or nil)
+        mover:SetAllPoints(f)
+        mover:Hide()
     end
-    local moverText = mover:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    moverText:SetPoint("CENTER")
-    moverText:SetText(L["Alert frame unlocked. Drag to reposition."])
-    mover:SetScript("OnDragStart", function()
-        if coreState.unlocked then f:StartMoving() end
-    end)
-    mover:SetScript("OnDragStop", function()
-        f:StopMovingOrSizing()
-        local point, relativeTo, relativePoint, x, y = f:GetPoint()
-        local snapped = false
-        if point == "CENTER" and (not relativePoint or relativePoint == "CENTER")
-            and type(x) == "number" and math.abs(x) <= 3 then
-            x = 0
-            y = math_floor((y or 0) + 0.5)
-            snapped = true
-        elseif f.GetCenter and UIParent and UIParent.GetCenter then
-            local fx, fy = f:GetCenter()
-            local ux, uy = UIParent:GetCenter()
-            if type(fx) == "number" and type(fy) == "number"
-                and type(ux) == "number" and type(uy) == "number"
-                and ux > 0 and uy > 0 then
-                local dx = fx - ux
-                local dy = fy - uy
-                if math.abs(dx) <= 3 then
-                    point, relativeTo, relativePoint = "CENTER", UIParent, "CENTER"
-                    x, y = 0, math_floor(dy + 0.5)
-                    snapped = true
-                end
-            end
-        end
-        NHA.db.point         = point
-        NHA.db.relativeTo    = (relativeTo and relativeTo ~= UIParent) and relativeTo:GetName() or "UIParent"
-        NHA.db.relativePoint = relativePoint
-        NHA.db.x             = math_floor((x or 0) + 0.5)
-        NHA.db.y             = math_floor((y or 0) + 0.5)
-        if snapped then
-            f:ClearAllPoints()
-            f:SetPoint(point, UIParent, relativePoint, NHA.db.x, NHA.db.y)
-        end
-        if NHA.RefreshPreview then NHA.RefreshPreview() end
-    end)
-    mover:Hide()
     NHA.mover = mover
 
-    local ag = f:CreateAnimationGroup()
-    ag:SetLooping("REPEAT")
-    local a1 = ag:CreateAnimation("Alpha")
-    a1:SetFromAlpha(1); a1:SetToAlpha(0.15); a1:SetDuration(0.45); a1:SetOrder(1)
-    local a2 = ag:CreateAnimation("Alpha")
-    a2:SetFromAlpha(0.15); a2:SetToAlpha(1); a2:SetDuration(0.45); a2:SetOrder(2)
+    local breathGroup
+    if UI and UI.CreateBreathingTierGroup then
+        breathGroup = UI.CreateBreathingTierGroup(f, {
+            flashStyle = db.flashStyle or "pulse",
+            enabled    = db.flash ~= false,
+            autoPlay   = false,
+        })
+        f.breathGroup = breathGroup
+        f.flashGroup = {
+            IsPlaying = function()
+                for id = 1, 4 do
+                    local t = breathGroup.tiers[id]
+                    if t and t.ag and t.ag.IsPlaying and t.ag:IsPlaying() then return true end
+                end
+                return false
+            end,
+            Play = function() breathGroup:Play() end,
+            Stop = function() breathGroup:Stop() end,
+        }
+    else
+        local ag = f:CreateAnimationGroup()
+        ag:SetLooping("REPEAT")
+        local a1 = ag:CreateAnimation("Alpha")
+        a1:SetFromAlpha(1); a1:SetToAlpha(0.15); a1:SetDuration(0.45); a1:SetOrder(1)
+        local a2 = ag:CreateAnimation("Alpha")
+        a2:SetFromAlpha(0.15); a2:SetToAlpha(1); a2:SetDuration(0.45); a2:SetOrder(2)
+        f.flashGroup = ag
+        f.flashAnims = { a1, a2 }
+    end
 
     if f.SetBackdrop then
         f:SetBackdrop({
@@ -2513,8 +2706,7 @@ local function CreateDisplay()
         f.hasBorder = true
     end
 
-    f.flashGroup = ag
-    f.flashAnims = { a1, a2 }
+    f._activeTiers = { false, false, false, false }
     f.alertRows  = {}
 
     NHA.display = f
@@ -2528,7 +2720,7 @@ end
 -- numbers would make a saved position drift whenever the font size changed.
 -- =============================================================
 local ALERT_OFFSET_LIMIT = 400
-local COLLAPSED_ALERT_Y = 25
+local COLLAPSED_ALERT_Y = 0
 
 local function ClampAlertOffset(v)
     if type(v) ~= "number" then return nil end
@@ -2635,8 +2827,11 @@ end
 local function TeardownGameplayAudio()
     CancelVoiceWake()
     voiceDefer.allowed = false
+    voiceDefer.tieBreakYielded = false
     wipe(voiceDefer.episodes)
     wipe(voiceDefer.asked)
+    wipe(voiceDefer.pullMuted)
+    wipe(VoiceCoord.tieBreakYielded)
     _voiceStopCurrent()
 end
 
@@ -2663,6 +2858,50 @@ local function _voiceOrderedAlerts(mod)
     for i, entry in ipairs(entries) do ordered[i] = entry.alert end
     _voiceOrderCaches[mod] = ordered
     return ordered
+end
+
+function VoiceCoord.HighestPendingPriority()
+    local db, mod = NHA.db, NHA.activeModule
+    if not voiceDefer.allowed or not db or not db.enabled or not mod
+        or coreState.dead or coreState.testMode or coreState.exiting then
+        return 0
+    end
+    for _, alert in ipairs(_voiceOrderedAlerts(mod)) do
+        local key, episode = alert.key, voiceDefer.episodes[alert.key]
+        if episode and episode.pending and not episode.announced and episode.actionable
+            and mod.state[key .. "Active"] == true and db[key .. "Enabled"]
+            and db[key .. "SoundEnabled"]
+            and (not db.singleAlertMode or key == coreState.displayKey) then
+            local soundName = db[key .. "SoundName"]
+            if GetSoundPath(soundName)
+                and not (_voiceIsCueName(soundName) and db.voiceEnabled == false)
+                and _moduleAllowsAlertSound(key) then
+                return alert.priority or VOICE_PRIO_NORMAL
+            end
+        end
+    end
+    return 0
+end
+
+-- Optional, versioned, read-only voice state contract for 4-addon coordination.
+function NHA:GetManagedVoiceStateV1()
+    local now = VoiceCoord.PlainNumber(GetTime()) or 0
+    _voiceTick()
+    local expectedEnd = VoiceCoord.PlainNumber(voice.expectedEnd) or 0
+    local lastStart = VoiceCoord.PlainNumber(voice.lastStart)
+    local busyUntil = math_max(expectedEnd,
+        lastStart and (lastStart + VOICE_START_INTERVAL) or 0)
+    local active = busyUntil > now
+    local currentPrio = active and (VoiceCoord.PlainNumber(voice.priority) or 0) or 0
+    return {
+        apiMajor        = 1,
+        active          = active,
+        busyUntil       = busyUntil,
+        generation      = voice.generation or 0,
+        priority        = currentPrio,
+        pendingPriority = VoiceCoord.HighestPendingPriority(),
+        addonKey        = "healer",
+    }
 end
 
 DrainPendingVoice = function()
@@ -2693,7 +2932,7 @@ end
 local function FlushDeferredVoice(winnerKey, winnerRank)
     local db, mod = NHA.db, NHA.activeModule
     if not db or not mod then return end
-    local episodes, asked = voiceDefer.episodes, voiceDefer.asked
+    local episodes, asked, pullMuted = voiceDefer.episodes, voiceDefer.asked, voiceDefer.pullMuted
     for _, alert in ipairs(mod.alerts) do
         local key = alert.key
         local ready = mod.state[key .. "Evidence"]
@@ -2704,24 +2943,41 @@ local function FlushDeferredVoice(winnerKey, winnerRank)
         end
         local prior = episodes[key]
         local newEpoch = prior and prior.epoch ~= epoch
-        if newEpoch then episodes[key] = nil end
+        if newEpoch then
+            episodes[key] = nil
+            pullMuted[key] = nil
+        end
         if mod.state[key .. "Active"] then ready = true end
         if not db[key .. "Enabled"] then ready = false end
         if ready == false then
             episodes[key] = nil
+            pullMuted[key] = nil
         else
             local episode = episodes[key]
             if ready == true and not episode then
-                episode = { pending = newEpoch or db.singleAlertMode or asked[key] == true, epoch = epoch }
+                if pullMuted[key] and not newEpoch then
+                    episode = { pending = false, announced = true, pullMuted = true, epoch = epoch }
+                    pullMuted[key] = nil
+                else
+                    episode = { pending = newEpoch or db.singleAlertMode or asked[key] == true, epoch = epoch }
+                end
                 episodes[key] = episode
             end
             if episode then
                 episode.actionable = ready == true
-                if asked[key] and not episode.announced then episode.pending = true end
+                if pullMuted[key] and ready == true and not newEpoch then
+                    episode.pending = false
+                    episode.announced = true
+                    episode.pullMuted = true
+                    pullMuted[key] = nil
+                elseif asked[key] and not episode.announced then
+                    episode.pending = true
+                end
             end
         end
     end
     voiceDefer.lastWinner = winnerKey
+    voiceDefer.tieBreakYielded = false
     wipe(asked)
     voiceDefer.allowed = true
     DrainPendingVoice()
@@ -2750,6 +3006,20 @@ local function ApplyHudFont(fontString, path, size, flags)
     end
 end
 
+function NHA._HideRowImmediate(row)
+    if not row then return end
+    if row.frame then
+        if ns.UI and ns.UI.DissolveFrame then
+            ns.UI.DissolveFrame(row.frame, { immediate = true })
+        else
+            row.frame:Hide()
+        end
+    end
+    if row.textFS then row.textFS:Hide() end
+    if row.timerFS then row.timerFS:Hide() end
+    row._lastRenderedText = nil
+end
+
 local function BuildAlertRows()
     local f   = NHA.display
     local db  = NHA.db
@@ -2757,8 +3027,7 @@ local function BuildAlertRows()
     if not f or not db or not mod then return end
 
     for _, row in ipairs(f.alertRows) do
-        row.textFS:Hide()
-        if row.timerFS then row.timerFS:Hide() end
+        NHA._HideRowImmediate(row)
     end
     wipe(f.alertRows)
     f.rowPool = f.rowPool or {}
@@ -2774,13 +3043,27 @@ local function BuildAlertRows()
 
         local row = f.rowPool[i] or {}
         f.rowPool[i] = row
-        local textFS = row.textFS or f:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+        local tier = alert.priority or VOICE_PRIO_NORMAL
+        local rowFrame = row.frame or CreateFrame("Frame", nil, f)
+        row.frame = rowFrame
+        if f.breathGroup then
+            f.breathGroup:AttachRow(rowFrame, tier)
+        end
+        rowFrame:ClearAllPoints()
+        rowFrame:SetAllPoints(f)
+        rowFrame:Hide()
+
+        local textFS = row.textFS or rowFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+        if textFS.SetParent and (not textFS.GetParent or textFS:GetParent() ~= rowFrame) then
+            textFS:SetParent(rowFrame)
+        end
         row.textFS = textFS
         textFS:ClearAllPoints()
         ApplyHudFont(textFS, fp, fs, db.fontOutline or "OUTLINE")
         textFS:SetTextColor(col.r, col.g, col.b)
         local customText = db[alert.key .. "AlertText"]
-        textFS:SetText((customText and customText ~= "") and customText or GetAlertString(alert, "text"))
+        local baseText = (customText and customText ~= "") and customText or GetAlertString(alert, "text")
+        textFS:SetText(baseText)
         textFS:SetJustifyH("CENTER")
         textFS:SetShadowOffset(2, -2)
         textFS:SetPoint("CENTER", f, "CENTER", 0, ResolveAlertY(alert) * scale)
@@ -2788,7 +3071,10 @@ local function BuildAlertRows()
 
         local timerFS = nil
         if alert.hasTimer then
-            timerFS = row.pooledTimerFS or f:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+            timerFS = row.pooledTimerFS or rowFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+            if timerFS.SetParent and (not timerFS.GetParent or timerFS:GetParent() ~= rowFrame) then
+                timerFS:SetParent(rowFrame)
+            end
             row.pooledTimerFS = timerFS
             timerFS:ClearAllPoints()
             ApplyHudFont(timerFS, fp, math_floor(fs * 0.68), db.fontOutline or "OUTLINE")
@@ -2799,6 +3085,9 @@ local function BuildAlertRows()
             timerFS:Hide()
         end
 
+        row.tier = tier
+        row.baseText = baseText
+        row._lastRenderedText = baseText
         row.timerFS, row.key, row.alert = timerFS, alert.key, alert
         f.alertRows[i] = row
     end
@@ -2811,7 +3100,13 @@ local FLASH_STYLES = {
 
 local function ApplyFlashStyle()
     local f = NHA.display
-    if not f or not f.flashAnims then return end
+    if not f then return end
+    if f.breathGroup then
+        f.breathGroup:Configure((NHA.db and NHA.db.flashStyle) or "pulse",
+            not NHA.db or NHA.db.flash ~= false)
+        return
+    end
+    if not f.flashAnims then return end
     local s = FLASH_STYLES[(NHA.db and NHA.db.flashStyle) or "pulse"] or FLASH_STYLES.pulse
     local a1, a2 = f.flashAnims[1], f.flashAnims[2]
     local playing = f.flashGroup:IsPlaying()
@@ -2832,6 +3127,7 @@ local function ApplyDisplaySettings()
     f:ClearAllPoints()
     f:SetPoint(db.point or "CENTER", ResolveRelativeFrame(db),
                db.relativePoint or "CENTER", db.x or 0, db.y or 180)
+    if NHA.mover and NHA.mover.RefreshCoords then NHA.mover:RefreshCoords() end
 
     local fp = GetCurrentFontPath()
     local fs = db.fontSize or 25
@@ -2844,7 +3140,10 @@ local function ApplyDisplaySettings()
         ApplyHudFont(row.textFS, fp, fs, db.fontOutline or "OUTLINE")
         row.textFS:SetTextColor(col.r, col.g, col.b)
         local customText = db[row.key .. "AlertText"]
-        row.textFS:SetText((customText and customText ~= "") and customText or GetAlertString(row.alert, "text"))
+        local baseText = (customText and customText ~= "") and customText or GetAlertString(row.alert, "text")
+        row.baseText = baseText
+        row._lastRenderedText = baseText
+        row.textFS:SetText(baseText)
         row.textFS:ClearAllPoints()
         row.textFS:SetPoint("CENTER", f, "CENTER", 0, ResolveAlertY(row.alert) * scale)
         if row.timerFS then
@@ -2869,10 +3168,10 @@ local ArmOnUpdate  -- forward decl
 local function OnUpdateBody(f)
     local db  = NHA.db
     local mod = NHA.activeModule
+    local UI  = ns.UI
     if not db or not mod then
         for _, row in ipairs(f.alertRows) do
-            row.textFS:Hide()
-            if row.timerFS then row.timerFS:Hide() end
+            NHA._HideRowImmediate(row)
         end
         if f.flashGroup then f.flashGroup:Stop() end
         f:SetAlpha(1)
@@ -2883,6 +3182,11 @@ local function OnUpdateBody(f)
 
     local mstate  = mod.state
     local anyActive = false
+    local now = GetTime()
+    local activeTiers = f._activeTiers
+    if activeTiers then
+        activeTiers[1], activeTiers[2], activeTiers[3], activeTiers[4] = false, false, false, false
+    end
 
     -- Single Alert Mode: Evaluate already chose the winner. This loop only presents it.
     -- Ranking here would be state discovery on a per-frame script, which is forbidden.
@@ -2904,19 +3208,51 @@ local function OnUpdateBody(f)
             -- re-evaluation. Re-proving active-and-enabled is presentation, not discovery --
             -- it is the same proof the stacked branch below already demands every frame.
             isShown = (key == winner) and isActive and isEnabled or false
-            if isShown then
-                anyActive = true
-                row.textFS:Show()
-            else
-                row.textFS:Hide()
-            end
-        elseif isActive then
+        elseif isActive and isEnabled then
             -- Flash tracks what is actually visible, not merely what is active: an
             -- alert the user disabled must not pulse an empty frame.
-            if isEnabled then anyActive = true; isShown = true; row.textFS:Show()
-            else row.textFS:Hide() end
+            isShown = true
+        end
+
+        if isShown then
+            anyActive = true
+            if activeTiers then activeTiers[row.tier or VOICE_PRIO_NORMAL] = true end
+            local baseText = row.baseText or ""
+            local renderedText = baseText
+            if row.alert and row.alert.inlineTimerField and not row.timerFS and not coreState.testMode then
+                local expire = mstate[row.alert.inlineTimerField]
+                if type(expire) == "number" and expire > now then
+                    renderedText = string_format("%s (%.1fs)", baseText, expire - now)
+                end
+            end
+            if row._lastRenderedText ~= renderedText then
+                row.textFS:SetText(renderedText)
+                row._lastRenderedText = renderedText
+            end
+            row.textFS:Show()
+            if row.frame then
+                if UI and UI.RiseFrame then
+                    UI.RiseFrame(row.frame)
+                else
+                    row.frame:Show()
+                end
+            end
         else
-            row.textFS:Hide()
+            if row.frame and UI and UI.DissolveFrame then
+                if row.frame:IsShown() and not UI.IsFrameDissolving(row.frame) then
+                    UI.DissolveFrame(row.frame, {
+                        onFinished = function()
+                            if row.textFS then row.textFS:Hide() end
+                            if row.timerFS then row.timerFS:Hide() end
+                        end,
+                    })
+                elseif not row.frame:IsShown() then
+                    row.textFS:Hide()
+                end
+            else
+                if row.frame then row.frame:Hide() end
+                row.textFS:Hide()
+            end
         end
 
         if row.timerFS then
@@ -2928,7 +3264,7 @@ local function OnUpdateBody(f)
                and not coreState.testMode then
                 local expire  = mstate[expireKey] or 0
                 local timeMod = mstate[timeModKey] or 1
-                local remaining = (expire - GetTime()) / timeMod
+                local remaining = (expire - now) / timeMod
                 if remaining > 0 then
                     row.timerFS:SetText(string_format("%.1fs", remaining))
                     local thresholds = row.alert.timerThresholds
@@ -2946,15 +3282,26 @@ local function OnUpdateBody(f)
                     row.timerFS:Hide()
                 end
             elseif not coreState.testMode then
-                row.timerFS:Hide()
+                if not (row.frame and UI and UI.IsFrameDissolving and UI.IsFrameDissolving(row.frame)) then
+                    row.timerFS:Hide()
+                end
             end
         end
     end
 
     if anyActive and db.flash then
-        if not f.flashGroup:IsPlaying() then f.flashGroup:Play() end
+        if f.breathGroup then
+            f.breathGroup:SyncActiveTiers(activeTiers)
+            f.breathGroup:Play()
+        elseif not f.flashGroup:IsPlaying() then
+            f.flashGroup:Play()
+        end
     else
-        if f.flashGroup:IsPlaying() then f.flashGroup:Stop() end
+        if f.breathGroup then
+            f.breathGroup:Stop()
+        elseif f.flashGroup:IsPlaying() then
+            f.flashGroup:Stop()
+        end
         f:SetAlpha(1)
     end
 
@@ -2994,8 +3341,7 @@ local function HideUnprovenAlerts()
     voiceDefer.armed = false
     if NHA.display then
         for _, row in ipairs(NHA.display.alertRows) do
-            row.textFS:Hide()
-            if row.timerFS then row.timerFS:Hide() end
+            NHA._HideRowImmediate(row)
         end
     end
 end
@@ -3026,8 +3372,7 @@ Evaluate = function()
             for _, alert in ipairs(mod.alerts) do mod.state[alert.key .. "Active"] = false end
             if NHA.display then
                 for _, row in ipairs(NHA.display.alertRows) do
-                    row.textFS:Hide()
-                    if row.timerFS then row.timerFS:Hide() end
+                    NHA._HideRowImmediate(row)
                 end
             end
             return
@@ -3077,7 +3422,7 @@ Evaluate = function()
             return
         end
 
-        if SafeInGroup() ~= true then
+        if SafeInGroup() ~= true and not NHA.IsActiveDelve() then
             TeardownGameplayAudio()
             ClearDisplayWinner()
             if mod.ClearAllState then mod:ClearAllState() end
@@ -3100,8 +3445,7 @@ Evaluate = function()
             end
             if NHA.display then
                 for _, row in ipairs(NHA.display.alertRows) do
-                    row.textFS:Hide()
-                    if row.timerFS then row.timerFS:Hide() end
+                    NHA._HideRowImmediate(row)
                 end
             end
             return
@@ -3160,7 +3504,13 @@ local function SetLockState(unlocked)
             f:SetBackdropBorderColor(br, bg, bb, unlocked and 0.75 or 0)
         end
     end
-    if NHA.mover then NHA.mover:SetShown(unlocked) end
+    if NHA.mover then
+        if unlocked then
+            if NHA.mover.RefreshTheme then NHA.mover:RefreshTheme() end
+            if NHA.mover.RefreshCoords then NHA.mover:RefreshCoords() end
+        end
+        NHA.mover:SetShown(unlocked)
+    end
     if NHA.lockBtn then
         NHA.lockBtn:SetText(unlocked and L["Lock Frame"] or L["Unlock Frame"])
     end
@@ -3238,8 +3588,7 @@ local function DeactivateCurrentModule()
     if NHA.display then
         local f = NHA.display
         for _, row in ipairs(f.alertRows) do
-            row.textFS:Hide()
-            if row.timerFS then row.timerFS:Hide() end
+            NHA._HideRowImmediate(row)
         end
         f:SetScript("OnUpdate", nil)
         if f.flashGroup then f.flashGroup:Stop() end
@@ -3626,6 +3975,9 @@ function NHA:ToggleTest()
         end
         local f = self.display
         if f then
+            for _, row in ipairs(f.alertRows) do
+                NHA._HideRowImmediate(row)
+            end
             f:SetAlpha(1)
             if f.flashGroup:IsPlaying() then f.flashGroup:Stop() end
         end
@@ -3894,6 +4246,7 @@ function NHA:RestoreDefaults()
     db.flash, db.flashStyle = CORE_DEFAULTS.flash, CORE_DEFAULTS.flashStyle
     db.enabled, db.combatOnly = CORE_DEFAULTS.enabled, CORE_DEFAULTS.combatOnly
     db.voiceEnabled, db.soundChannel = CORE_DEFAULTS.voiceEnabled, CORE_DEFAULTS.soundChannel
+    db.muteReadyOnPull = CORE_DEFAULTS.muteReadyOnPull
     db.singleAlertMode = CORE_DEFAULTS.singleAlertMode
     -- localeOverride is deliberately kept: switching it needs a UI reload to redraw strings.
     db.x, db.y = CORE_DEFAULTS.x, CORE_DEFAULTS.y
@@ -3909,10 +4262,12 @@ function NHA:RestoreDefaults()
         if mod.alerts then
             db.alertColors  = db.alertColors  or {}
             db.alertOffsets = db.alertOffsets or {}
+            local defColors = mod.defaults and mod.defaults.alertColors
             for _, alert in ipairs(mod.alerts) do
                 db[alert.key .. "AlertText"] = nil
                 db.alertOffsets[alert.key]   = nil
-                db.alertColors[alert.key] = CopyTable(alert.defaultColor or { r = 1, g = 1, b = 1 })
+                local calibrated = (defColors and defColors[alert.key]) or alert.defaultColor or { r = 1, g = 1, b = 1 }
+                db.alertColors[alert.key] = CopyTable(calibrated)
             end
         end
     end
@@ -3956,6 +4311,23 @@ function NHA:BuildOptionsPanel()
     panel:Register()
     NHA.optionsCategoryID = panel.categoryID
 
+    local previewAlertKey = nil
+    local function PlayPreviewCue(focusedKey)
+        local mod = NHA.activeModule
+        local k = focusedKey or previewAlertKey
+        if not k and mod and mod.alerts then
+            for _, alert in ipairs(mod.alerts) do
+                if db[alert.key .. "Enabled"] ~= false then k = alert.key; break end
+            end
+            if not k and mod.alerts[1] then k = mod.alerts[1].key end
+        end
+        if not k then return end
+        local soundName = db[k .. "SoundName"]
+        if not soundName then return end
+        local p = GetSoundPath(soundName)
+        if p then PlaySoundFile(p, db.soundChannel or "Master") end
+    end
+
     -- ============================================================
     -- Collapsible Live HUD Preview (Tactical Calibration Stage)
     -- ============================================================
@@ -3965,6 +4337,9 @@ function NHA:BuildOptionsPanel()
         expandText           = L["Expand"],
         steadyText           = L["Steady Inspect"],
         resumeText           = L["Resume Pulse"],
+        focusLabel           = L["Default Stack"],
+        cueText              = L["Play Cue"],
+        onPlayCue            = PlayPreviewCue,
         defaultCollapsedTabs = { [3] = true, [4] = true },
     })
     local previewTimers = {}
@@ -4005,11 +4380,11 @@ function NHA:BuildOptionsPanel()
         return L["Intense Pulse"]
     end
 
-    local previewAlertKey = nil
     local function UpdatePreview()
         if not preview then return end
         local mod = NHA.activeModule
         local previewLines = {}
+        local focusLabel = L["Default Stack"]
         if mod and mod.alerts then
             if previewAlertKey then
                 for _, alert in ipairs(mod.alerts) do
@@ -4017,10 +4392,12 @@ function NHA:BuildOptionsPanel()
                         local savedText = db[alert.key .. "AlertText"]
                         local col = (db.alertColors and db.alertColors[alert.key])
                             or alert.defaultColor or { r = 1, g = 1, b = 1 }
+                        focusLabel = L["Focus"] .. ": " .. GetAlertString(alert, "label")
                         previewLines[1] = {
                             key      = alert.key,
                             text     = (savedText and savedText ~= "") and savedText or GetAlertString(alert, "text"),
                             color    = col,
+                            priority = alert.priority or VOICE_PRIO_NORMAL,
                             hasTimer = alert.hasTimer and true or false,
                             cycleSec = alert.timerCycleSec or 5.0,
                         }
@@ -4039,6 +4416,7 @@ function NHA:BuildOptionsPanel()
                             key      = alert.key,
                             text     = (savedText and savedText ~= "") and savedText or GetAlertString(alert, "text"),
                             color    = col,
+                            priority = alert.priority or VOICE_PRIO_NORMAL,
                             hasTimer = alert.hasTimer and true or false,
                             cycleSec = alert.timerCycleSec or 5.0,
                         }
@@ -4058,6 +4436,8 @@ function NHA:BuildOptionsPanel()
             flash      = db.flash and true or false,
             flashStyle = db.flashStyle or "pulse",
             unlocked   = coreState.unlocked and true or false,
+            focusLabel = focusLabel,
+            focusedRow = previewAlertKey or (previewLines[1] and previewLines[1].key),
             summary    = string_format("%s · %s · %dpx · %s · %s",
                 L["Live HUD"], db.fontName or DEFAULT_FONT_NAME,
                 fontSize, OutlineDisplayText(), FlashDisplayText()),
@@ -4076,7 +4456,7 @@ function NHA:BuildOptionsPanel()
             if tfs then
                 local item = previewLines[i]
                 if item and i <= count and item.hasTimer and db[item.key .. "TimerShown"] ~= false then
-                    if fp then tfs:SetFont(fp, timerSize, fontFlags) end
+                    if fp then ApplyHudFont(tfs, fp, timerSize, fontFlags) end
                     tfs:SetTextColor(1.0, 0.820, 0.0, 1)
                     tfs:SetText(string_format("%.1fs", item.cycleSec * 0.6))
                     tfs:ClearAllPoints()
@@ -4292,12 +4672,25 @@ function NHA:BuildOptionsPanel()
     audCard:SetPoint("TOPLEFT", audContent, "TOPLEFT", 0, 0)
 
     local ab = audCard.body
-    WhiteRowLabel(ab, L["Enable Voice Alerts"], -5)
+    local voiceLbl = WhiteRowLabel(ab, L["Enable Voice Alerts"], -5)
     local swVoice = panel:ToggleSwitch(ab, {
         get = function() return db.voiceEnabled end,
         set = function(v) db.voiceEnabled = v and true or false end,
     })
-    swVoice:SetPoint("TOPLEFT", ab, "TOPLEFT", CTRL_X, -5)
+    swVoice:SetPoint("TOPRIGHT", ab, "TOPRIGHT", -8, -5)
+    voiceLbl:SetPoint("RIGHT", swVoice, "LEFT", -12, 0)
+    voiceLbl:SetJustifyH("LEFT")
+
+    local pullMuteLbl = WhiteRowLabel(ab, L["Mute Already-Ready Spells on Pull"], -37)
+    local swPullMute = panel:ToggleSwitch(ab, {
+        get = function() return db.muteReadyOnPull ~= false end,
+        set = function(v) db.muteReadyOnPull = v and true or false end,
+    })
+    swPullMute:SetPoint("TOPRIGHT", ab, "TOPRIGHT", -8, -37)
+    pullMuteLbl:SetPoint("RIGHT", swPullMute, "LEFT", -12, 0)
+    pullMuteLbl:SetJustifyH("LEFT")
+    NHA.swVoice = swVoice
+    NHA.swPullMute = swPullMute
 
     local CHANNELS = {
         { text = L["Master"],   value = "Master" },
@@ -4306,7 +4699,7 @@ function NHA:BuildOptionsPanel()
         { text = L["Ambience"], value = "Ambience" },
         { text = L["Dialog"],   value = "Dialog" },
     }
-    WhiteRowLabel(ab, L["Output Channel"], -37)
+    WhiteRowLabel(ab, L["Output Channel"], -69)
     local chanDD = panel:FlatDropdown(ab, {
         width  = 220,
         height = 24,
@@ -4314,23 +4707,23 @@ function NHA:BuildOptionsPanel()
         get    = function() return db.soundChannel or "Master" end,
         set    = function(v) db.soundChannel = v end,
     })
-    chanDD:SetPoint("TOPLEFT", ab, "TOPLEFT", CTRL_X, -33)
-    local audH = audCard:FitHeight(60)
+    chanDD:SetPoint("TOPLEFT", ab, "TOPLEFT", CTRL_X, -65)
+    local audH = audCard:FitHeight(92)
 
     -- M9 / P1: Stretch 4-column priority legend strips evenly across full card width with 16px left/right margins
     local prioCard = panel:Card(audContent, {
         title    = L["Voice Queue Priority Reference"],
-        subtitle = L["Higher plays first when queued · Voice & SFX share pacing"],
+        subtitle = L["Higher plays first · CRITICAL fast-path (+0.15s) · 2s/4s pacing"],
     })
     prioCard:SetPoint("TOPLEFT", audCard, "BOTTOMLEFT", 0, -10)
     prioCard:SetPoint("TOPRIGHT", audCard, "BOTTOMRIGHT", 0, -10)
 
     local pb = prioCard.body
     local TIERS = {
-        { name = "CRITICAL (4)", desc = L["First in queue"],  bar = { 0.94, 0.35, 0.35 }, title = { 1.0,  0.54, 0.54 } },
-        { name = "HIGH (3)",     desc = L["Urgent / CC"],     bar = { 0.96, 0.68, 0.28 }, title = { 1.0,  0.76, 0.42 } },
-        { name = "NORMAL (2)",   desc = L["Standard alerts"], bar = { 0.72, 0.78, 0.88 }, title = { 0.88, 0.91, 0.96 } },
-        { name = "LOW (1)",      desc = L["Maintenance"],     bar = { 0.44, 0.50, 0.60 }, title = { 0.58, 0.64, 0.72 } },
+        { name = "CRITICAL (4)", desc = L["Fast-path (+0.15s)"], bar = { 0.94, 0.35, 0.35 }, title = { 1.0,  0.54, 0.54 } },
+        { name = "HIGH (3)",     desc = L["Urgent / cooldowns"], bar = { 0.96, 0.68, 0.28 }, title = { 1.0,  0.76, 0.42 } },
+        { name = "NORMAL (2)",   desc = L["Standard alerts"],    bar = { 0.72, 0.78, 0.88 }, title = { 0.88, 0.91, 0.96 } },
+        { name = "LOW (1)",      desc = L["Maintenance"],        bar = { 0.44, 0.50, 0.60 }, title = { 0.58, 0.64, 0.72 } },
     }
     local tierCols = {}
     for i, tier in ipairs(TIERS) do
@@ -4416,11 +4809,20 @@ function NHA:BuildOptionsPanel()
 
     -- ============================================================
     -- Sound-trigger dropdown items (class TTS cues first, then generic tones)
+    -- Retired orphan clips remain in BUNDLED_SOUNDS for legacy SavedVariables safety,
+    -- but are filtered out of active selection dropdowns.
     -- ============================================================
+    local RETIRED_SOUNDS = {
+        ["Druid: Abundance"]         = true,
+        ["Druid: Tree of Life"]      = true,
+        ["Monk: Enveloping Mist"]    = true,
+        ["Priest: Spread Atonement"] = true,
+    }
     local function BuildSoundItems()
         local activePrefix = GetActiveClassVoicePrefix()
         local ttsMatch     = activePrefix and ("^" .. activePrefix .. ":") or nil
         local function ShowName(name)
+            if RETIRED_SOUNDS[name] then return false end
             if IsTTSSound(name) then return ttsMatch and name:find(ttsMatch) ~= nil end
             return true
         end
@@ -4451,72 +4853,54 @@ function NHA:BuildOptionsPanel()
         end
         return items
     end
+    NHA._BuildSoundItems = BuildSoundItems
 
     -- ============================================================
-    -- Unsupported-Spec Gate (centered dark-slate card)
+    -- Unsupported-Spec Gate (SW3 shared NemFramework card + dynamic Forever reason)
     -- ============================================================
-    local gate = CreateFrame("Frame", nil, panel.root,
-        BackdropTemplateMixin and "BackdropTemplate" or nil)
-    gate:SetPoint("TOPLEFT", panel.titleBar, "BOTTOMLEFT", 0, 0)
-    gate:SetPoint("BOTTOMRIGHT", panel.root, "BOTTOMRIGHT", -1, 1)
-    if gate.SetBackdrop then
-        gate:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-        gate:SetBackdropColor(PAL.BG_CANVAS[1], PAL.BG_CANVAS[2], PAL.BG_CANVAS[3], PAL.BG_CANVAS[4])
-    end
-    gate:Hide()
-
-    local gateCard = panel:Card(gate, { width = 460, height = 210 })
-    gateCard:SetPoint("CENTER", gate, "CENTER", 0, 10)
-
-    local gateSeat = CreateFrame("Frame", nil, gateCard)
-    gateSeat:SetSize(52, 52)
-    gateSeat:SetPoint("TOP", gateCard, "TOP", 0, -20)
-    local gateSeatTex = gateSeat:CreateTexture(nil, "ARTWORK", nil, -1)
-    gateSeatTex:SetAllPoints(true)
-    if gateSeatTex.SetTexture and UI.MEDIA and UI.MEDIA.seat then
-        gateSeatTex:SetTexture(UI.MEDIA.seat)
-    end
-    local gateLogo = CreateFrame("Frame", nil, gateSeat)
-    gateLogo:SetSize(38, 38)
-    gateLogo:SetPoint("CENTER", gateSeat, "CENTER", 0, 0)
-    local gateFrameTex = gateLogo:CreateTexture(nil, "ARTWORK", nil, 0)
-    gateFrameTex:SetAllPoints(true)
-    gateFrameTex:SetTexture(NHA_MEDIA .. "emblem-frame", nil, nil, "TRILINEAR")
-    if gateFrameTex.SetSnapToPixelGrid then gateFrameTex:SetSnapToPixelGrid(false) end
-    if gateFrameTex.SetTexelSnappingBias then gateFrameTex:SetTexelSnappingBias(0) end
-    local gateMarkTex = gateLogo:CreateTexture(nil, "ARTWORK", nil, 1)
-    gateMarkTex:SetAllPoints(true)
-    gateMarkTex:SetTexture(NHA_MEDIA .. "emblem-mark", nil, nil, "TRILINEAR")
-    if gateMarkTex.SetSnapToPixelGrid then gateMarkTex:SetSnapToPixelGrid(false) end
-    if gateMarkTex.SetTexelSnappingBias then gateMarkTex:SetTexelSnappingBias(0) end
-    panel:TrackColor(function(r, g, b)
-        local lr, lg, lb = UI.ComputeLightColor(r, g, b)
-        gateMarkTex:SetVertexColor(lr, lg, lb, 1)
-    end)
-
-    local gateHeader = gateCard:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    panel:Reface(gateHeader, 18, "")
-    gateHeader:SetPoint("TOP", gateSeat, "BOTTOM", 0, -12)
-    gateHeader:SetText(L["Spec Not Supported"])
-    gateHeader:SetTextColor(1, 1, 1, 1)
-
-    local gateSub = gateCard:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    panel:Reface(gateSub, 12, "")
-    gateSub:SetPoint("TOP", gateHeader, "BOTTOM", 0, -10)
-    gateSub:SetWidth(420)
-    gateSub:SetJustifyH("CENTER")
-    gateSub:SetTextColor(PAL.TEXT_SECONDARY[1], PAL.TEXT_SECONDARY[2], PAL.TEXT_SECONDARY[3], 1)
-    gateSub:SetText(L["Only Healer Specs Supported"])
+    local gateCtrl = panel:CreateUnsupportedGate({
+        width       = 460,
+        height      = 210,
+        emblemFrame = NHA_MEDIA .. "emblem-frame",
+        emblemMark  = NHA_MEDIA .. "emblem-mark",
+        title       = L["Spec Not Supported"],
+        reason      = L["Only Healer Specs Supported"],
+        getReason   = function()
+            local fg = NHA.Forever and NHA.Forever.Gate
+            if fg then
+                local _, cls = UnitClass("player")
+                local classInfo = cls and fg.CLASSES and fg.CLASSES[cls]
+                if classInfo then
+                    local st = fg.state
+                    local last = fg.lastKnown
+                    local reason = (st and st.reason) or (last and last.reason)
+                    if reason == "below_level_10" then
+                        return L["Forever Healer detection activates at level 10 when talent points are available."]
+                    elseif reason == "no_points" or reason == "zero_points" then
+                        return L["Spend talent points in a healing tree to activate Nem: Healer Alerts on WoW Forever."]
+                    elseif reason == "tied" then
+                        return L["Your healing talent tree is tied with a non-healing tree. Commit more points to healing to activate."]
+                    elseif last and last.mainTabID and classInfo.names and classInfo.names[last.mainTabID] then
+                        return string_format(
+                            L["Current main talent tree: %s. Commit the most points to a healing tree to activate."],
+                            classInfo.names[last.mainTabID])
+                    end
+                    return L["Commit the most talent points to a healing tree to activate on WoW Forever."]
+                end
+            end
+            return L["Only Healer Specs Supported"]
+        end,
+    })
 
     local function ShowGate()
         if preview then preview.frame:Hide() end
         panel.body:Hide()
         panel.footerBar:Hide()
         panel:SetSpecBadge(nil)
-        gate:Show()
+        if gateCtrl then gateCtrl:Show() end
     end
     local function HideGate()
-        gate:Hide()
+        if gateCtrl then gateCtrl:Hide() end
         if preview then preview.frame:Show() end
         panel.body:Show()
         panel.footerBar:Show()
@@ -4557,6 +4941,26 @@ function NHA:BuildOptionsPanel()
                 alertOptionsBox = content,
                 db              = db,
                 Spacer = function(px) cursor.val = cursor.val - (px or 8) end,
+                MakeToggle = function(labelText, getter, setter)
+                    local lbl = content:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+                    lbl:SetPoint("TOPLEFT", content, "TOPLEFT", 2, cursor.val - 4)
+                    lbl:SetJustifyH("LEFT")
+                    panel:Reface(lbl, 12, ""); lbl:SetText(L[labelText]); lbl:SetTextColor(1, 1, 1, 1)
+                    Track(lbl)
+                    local sw = panel:ToggleSwitch(content, {
+                        get = getter,
+                        set = function(v)
+                            setter(v and true or false)
+                            if NHA.ScheduleEvaluate then NHA.ScheduleEvaluate() end
+                        end,
+                    })
+                    sw:SetPoint("TOPRIGHT", content, "TOPRIGHT", -8, cursor.val - 3)
+                    lbl:SetPoint("RIGHT", sw, "LEFT", -12, 0)
+                    Track(sw)
+                    sw._nhaLabel = lbl
+                    cursor.val = cursor.val - 28
+                    return sw
+                end,
                 MakeNumericInput = function(labelText, minVal, maxVal, getter, setter)
                     local lbl = content:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
                     lbl:SetPoint("TOPLEFT", 2, cursor.val - 4)
@@ -4676,6 +5080,7 @@ function NHA:BuildOptionsPanel()
 
         local function RefreshOffsetBoxes()
             local editable = not db.singleAlertMode
+            local showRank = db.singleAlertMode == true
             for _, entry in ipairs(offsetRows) do
                 local box = entry.box
                 if box.SetLocked then
@@ -4694,6 +5099,7 @@ function NHA:BuildOptionsPanel()
                 end
                 entry.lockIcon:SetShown(not editable)
                 entry.lockHit:SetShown(not editable)
+                if entry.rankPill then entry.rankPill:SetShown(showRank) end
             end
         end
 
@@ -4722,7 +5128,7 @@ function NHA:BuildOptionsPanel()
             end
         end
 
-        for _, alert in ipairs(mod.alerts) do
+        for alertIndex, alert in ipairs(mod.alerts) do
             local k = alert.key
             local function GetAlertColor()
                 return (db.alertColors and db.alertColors[k])
@@ -4881,6 +5287,40 @@ function NHA:BuildOptionsPanel()
             local prioBox = panel:PriorityChip(line1, pInfo)
             prioBox:SetPoint("LEFT", lbl, "RIGHT", 6, 0)
 
+            -- M4: Single Alert Mode slot-rank pill (#1..#N) shown only when Single Alert Mode is ON
+            local slotRank = alert.rank or alertIndex
+            local rankPill = CreateFrame("Frame", nil, line1,
+                BackdropTemplateMixin and "BackdropTemplate" or nil)
+            rankPill:SetSize(26, 18)
+            rankPill:SetPoint("LEFT", prioBox, "RIGHT", 4, 0)
+            rankPill:EnableMouse(true)
+            if rankPill.SetBackdrop then
+                rankPill:SetBackdrop({
+                    bgFile   = "Interface\\Buttons\\WHITE8x8",
+                    edgeFile = "Interface\\Buttons\\WHITE8x8",
+                    tile     = false, edgeSize = 1,
+                    insets   = { left = 1, right = 1, top = 1, bottom = 1 },
+                })
+                rankPill:SetBackdropColor(PAL.BG_WELL[1], PAL.BG_WELL[2], PAL.BG_WELL[3], 0.85)
+                rankPill:SetBackdropBorderColor(0.38, 0.72, 0.98, 0.45)
+            end
+            local rankFS = rankPill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            rankFS:SetPoint("CENTER", 0, 0)
+            rankFS:SetText("#" .. tostring(slotRank))
+            rankFS:SetTextColor(0.75, 0.88, 1.0, 1)
+            panel:Reface(rankFS, 10, "")
+            rankPill.text = rankFS
+            rankPill:SetScript("OnEnter", function(s)
+                GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
+                GameTooltip:SetText(string_format(L["Single Alert Slot #%d"], slotRank), 1, 1, 1)
+                GameTooltip:AddLine(string_format(
+                    L["Slot order (#%d) — current alert holds the slot until resolved. Voice priority: %s."],
+                    slotRank, pInfo.tag), 0.82, 0.86, 0.92, true)
+                GameTooltip:Show()
+            end)
+            rankPill:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            rankPill:SetShown(db.singleAlertMode == true)
+
             -- Right side of Line 1 (anchored right-to-left)
             local rightAnchor
             local soundRefresh
@@ -4999,7 +5439,7 @@ function NHA:BuildOptionsPanel()
             lockHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
             lockHit:Hide()
 
-            offsetRows[#offsetRows + 1] = { box = yb, lockIcon = lockIcon, lockHit = lockHit }
+            offsetRows[#offsetRows + 1] = { box = yb, lockIcon = lockIcon, lockHit = lockHit, rankPill = rankPill }
 
             local function ShowSavedOffset(s)
                 local savedY = db.alertOffsets and db.alertOffsets[k]
@@ -5052,6 +5492,25 @@ function NHA:BuildOptionsPanel()
             resetBtn:SetPoint("RIGHT", line2, "RIGHT", 0, 0)
             resetBtn:Hide()
 
+            -- M3: Compact inline "Timer" toggle on Line 2 ONLY for hasTimer == true alert cards
+            local timerSwitch, timerLbl
+            if alert.hasTimer then
+                timerSwitch = panel:ToggleSwitch(line2, {
+                    width = 24, height = 14,
+                    get   = function() return db[k .. "TimerShown"] ~= false end,
+                    set   = function(v)
+                        db[k .. "TimerShown"] = v and true or false
+                        ApplyDisplaySettings()
+                        if coreState.testMode then Evaluate() end
+                        UpdatePreview()
+                    end,
+                })
+                timerLbl = line2:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+                timerLbl:SetText(L["Timer"])
+                timerLbl:SetTextColor(PAL.TEXT_SECONDARY[1], PAL.TEXT_SECONDARY[2], PAL.TEXT_SECONDARY[3], 1)
+                panel:Reface(timerLbl, 10, "")
+            end
+
             local initCol = GetAlertColor()
             eb = panel:FlatEditBox(line2, {
                 height     = 20,
@@ -5067,7 +5526,17 @@ function NHA:BuildOptionsPanel()
                 resetBtn:SetShown(hasCustom)
                 eb:ClearAllPoints()
                 eb:SetPoint("LEFT", txtLbl, "RIGHT", 6, 0)
-                if hasCustom then
+                if timerSwitch and timerLbl then
+                    timerSwitch:ClearAllPoints()
+                    timerLbl:ClearAllPoints()
+                    if hasCustom then
+                        timerSwitch:SetPoint("RIGHT", resetBtn, "LEFT", -6, 0)
+                    else
+                        timerSwitch:SetPoint("RIGHT", line2, "RIGHT", 0, 0)
+                    end
+                    timerLbl:SetPoint("RIGHT", timerSwitch, "LEFT", -4, 0)
+                    eb:SetPoint("RIGHT", timerLbl, "LEFT", -8, 0)
+                elseif hasCustom then
                     eb:SetPoint("RIGHT", resetBtn, "LEFT", -6, 0)
                 else
                     eb:SetPoint("RIGHT", line2, "RIGHT", 0, 0)
@@ -5115,13 +5584,18 @@ function NHA:BuildOptionsPanel()
                 card         = card,
                 line2        = line2,
                 alert        = alert,
+                labelFS      = lbl,
+                rankPill     = rankPill,
+                timerSwitch  = timerSwitch,
                 editBox      = eb,
                 offsetBox    = yb,
                 resetBtn     = resetBtn,
                 paintPreview = PaintRowPreview,
                 refresh = function()
+                    lbl:SetText(GetAlertString(alert, "label"))
                     enSwitch:Refresh()
                     if swatch then swatch:Refresh() end
+                    if timerSwitch then timerSwitch:Refresh() end
                     ShowSavedOffset(yb)
                     RefreshTextBox()
                     if soundRefresh then soundRefresh() end
@@ -5180,6 +5654,7 @@ function NHA:BuildOptionsPanel()
             reflow             = ReflowCards,
         }
         dynamicByModule[mod] = group
+        NHA._dynamicByModule = dynamicByModule
         return group
     end
 
@@ -5225,6 +5700,7 @@ function NHA:BuildOptionsPanel()
         segFlash:Refresh()
         langDD:Refresh()
         swVoice:Refresh()
+        swPullMute:Refresh()
         chanDD:Refresh()
         panel:RefreshButtons()
 
@@ -5294,8 +5770,10 @@ local function WriteDiagnosticSnapshot(diag)
 
     local shown = {}
     local rows = NHA.display and NHA.display.alertRows
+    local UI = ns.UI
     for _, row in ipairs(rows or {}) do
-        shown[row.key] = row.textFS and row.textFS:IsShown() or false
+        local dissolving = row.frame and UI and UI.IsFrameDissolving and UI.IsFrameDissolving(row.frame)
+        shown[row.key] = (not dissolving) and row.textFS and row.textFS:IsShown() or false
     end
 
     local state = mod.state or {}
@@ -5303,7 +5781,7 @@ local function WriteDiagnosticSnapshot(diag)
     local now = GetTime()
     for _, alert in ipairs(mod.alerts) do
         local key = alert.key
-        local tracker = trackers[key]
+        local tracker = trackers[alert.trackerKey or key]
         local active = state[key .. "Active"]
         local readyIn = "-"
         if tracker and type(tracker.readyAt) == "number" then
@@ -5381,11 +5859,14 @@ local function HandleEvent(self, event, ...)
 
     if event == "SPELL_DATA_LOAD_RESULT" then
         local spellID, success = ...
+        local activeMod = self.activeModule
+        if activeMod and activeMod.RefreshVoiceLabels and IsAccessible(success) and success == true then
+            activeMod.RefreshVoiceLabels()
+        end
         if IsAccessible(spellID) and type(spellID) == "number"
            and self._pendingSpellNameIDs and self._pendingSpellNameIDs[spellID] then
             self._pendingSpellNameIDs[spellID] = nil
             if IsAccessible(success) and success == true then
-                local activeMod = self.activeModule
                 if activeMod and activeMod.alerts then
                     local changed = false
                     for _, alert in ipairs(activeMod.alerts) do
@@ -5441,8 +5922,7 @@ local function HandleEvent(self, event, ...)
                 local f = self.display
                 if f then
                     for _, row in ipairs(f.alertRows) do
-                        row.textFS:Hide()
-                        if row.timerFS then row.timerFS:Hide() end
+                        NHA._HideRowImmediate(row)
                     end
                     f:SetAlpha(1)
                     if f.flashGroup:IsPlaying() then f.flashGroup:Stop() end
@@ -5642,6 +6122,9 @@ pcall(NHA.RegisterEvent, NHA, "PLAYER_MOUNT_DISPLAY_CHANGED")
 pcall(NHA.RegisterEvent, NHA, "PLAYER_CONTROL_LOST")
 pcall(NHA.RegisterEvent, NHA, "PLAYER_CONTROL_GAINED")
 pcall(NHA.RegisterEvent, NHA, "ZONE_CHANGED_NEW_AREA")
+pcall(NHA.RegisterEvent, NHA, "ACTIVE_DELVE_DATA_UPDATE")
+pcall(NHA.RegisterEvent, NHA, "WALK_IN_DATA_UPDATE")
+pcall(NHA.RegisterEvent, NHA, "SCENARIO_COMPLETED")
 local petBattlesAPI = rawget(_G, "C_PetBattles")
 if type(petBattlesAPI) == "table" and type(petBattlesAPI.IsInBattle) == "function" then
     pcall(NHA.RegisterEvent, NHA, "PET_BATTLE_OPENING_START")

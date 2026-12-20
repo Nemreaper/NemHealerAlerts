@@ -8,10 +8,13 @@ local UnitAffectingCombat = UnitAffectingCombat
 local C_Spell = C_Spell
 local C_ClassTalents = C_ClassTalents
 local issecretvalue = NHA.issecretvalue
+local AA = NHA.AuraAccess
+local AURA_PRESENT, AURA_ABSENT, AURA_UNKNOWN = AA.PRESENT, AA.ABSENT, AA.UNKNOWN
 
 local RIPTIDE_ID = 61295 -- SpellID
 local HEALING_STREAM_ID = 5394 -- SpellID
 local STORMSTREAM_TALENT_R1_ID = 1267016 -- SpellID; reference only: Riptide 6% upgrade proc
+local STORMSTREAM_PROC_ID = 1267089 -- SpellID; MOD_MAX_CHARGES +1 on cat=1569
 local UNLEASH_LIFE_ID = 73685 -- SpellID
 local NATURES_SWIFTNESS_ID = 378081 -- SpellID
 local NATURES_SWIFTNESS_NODE_ID = 103620 -- TalentID
@@ -21,6 +24,17 @@ local HEALING_RAIN_ID = 73920 -- SpellID
 local HEALING_RAIN_NODE_ID = 81040 -- TalentID
 local HEALING_RAIN_ENTRY_ID = 101923 -- EntryID
 local SURGING_TOTEM_ID = 444995 -- SpellID
+local DOWNPOUR_CAST_ID = 462603 -- SpellID; Downpour override/cast (NOT talent 462486)
+local DOWNPOUR_NODE_ID = 103436 -- TalentID
+local DOWNPOUR_ENTRY_ID = 127682 -- EntryID
+local DOWNPOUR_TALENT_ID = 462486 -- SpellID; talent definition
+local DOWNPOUR_WINDOW_SEC = 16
+local EARTH_SHIELD_ID = 974 -- SpellID; Earth Shield cast & ally buff
+local EARTH_SHIELD_SELF_AURA_ID = 383648 -- SpellID; Elemental Orbit self Earth Shield aura
+local ELEMENTAL_ORBIT_NODE_ID = 103602 -- TalentID
+local ELEMENTAL_ORBIT_ENTRY_ID = 127877 -- EntryID
+local ELEMENTAL_ORBIT_SPELL_ID = 383010 -- SpellID
+local WATER_SHIELD_ID = 52127 -- SpellID; Water Shield
 local TOTEMIC_HERO_SPEC_ID = 54 -- HeroSpecID
 local FARSEER_HERO_SPEC_ID = 56 -- HeroSpecID
 
@@ -34,7 +48,11 @@ local SURGING_TOTEM_BASE_CD = 25
 
 local state = {
     rtActive = false, hstActive = false, hstWasActive = false, hstStormActive = false, hstStormWasActive = false, ulActive = false, nsActive = false, asActive = false, hrActive = false, stActive = false,
+    downpourActive = false, downpourWasActive = false, downpourExpire = 0, downpourConsumedOverride = false,
+    esActive = false, esWasActive = false, esPresence = nil,
+    wsActive = false, wsWasActive = false, wsPresence = nil,
     hasTotemic = false, hasFarseer = false, hasStormstream = false,
+    hasDownpourTalent = nil, hasEarthShield = nil, hasWaterShield = nil, hasElementalOrbit = nil,
     rtWasActive = false, ulWasActive = false, nsWasActive = false, asWasActive = false, hrWasActive = false, stWasActive = false,
     nsCastLogEnabled = false,
     cooldowns = {},
@@ -42,7 +60,7 @@ local state = {
 
 local COOLDOWNS = {
     rt = { spellID = RIPTIDE_ID, duration = RIPTIDE_BASE_CD, chargeCapped = true },
-    hst = { spellID = HEALING_STREAM_ID, duration = HST_BASE_CD, chargeCapped = true },
+    hst = { spellID = HEALING_STREAM_ID, overrideSpellID = STORMSTREAM_PROC_ID, duration = HST_BASE_CD, chargeCapped = true },
     ul = { spellID = UNLEASH_LIFE_ID, duration = UNLEASH_LIFE_BASE_CD },
     ns = { spellID = NATURES_SWIFTNESS_ID, duration = NATURES_SWIFTNESS_BASE_CD },
     as = { spellID = ANCESTRAL_SWIFTNESS_ID, duration = ANCESTRAL_SWIFTNESS_BASE_CD },
@@ -56,20 +74,36 @@ local cooldownSet = NHA.CooldownTracker:CreateSet(COOLDOWNS)
 state.cooldowns = cooldownSet.trackers
 
 local ALERTS = {
-    { key="rt", spellID=RIPTIDE_ID, spellFallback="Riptide", textSpellFallback="RIPTIDE", label="%s", text="* %s *", defaultColor={r=.133,g=.827,b=.902}, hasTimer=false, yOffset=50, defaultSound="Shaman: Riptide", rank=1, priority=NHA.VOICE_PRIO_CRITICAL },
-    { key="hst", spellID=HEALING_STREAM_ID, spellFallback="Healing Stream Totem", textSpellFallback="HEALING STREAM TOTEM", label="%s", text="* %s *", defaultColor={r=.231,g=.510,b=.965}, hasTimer=false, yOffset=25, defaultSound="Shaman: Healing Stream Totem", rank=2, priority=NHA.VOICE_PRIO_HIGH, noTest=true },
-    { key="hstStorm", spellID=STORMSTREAM_TALENT_R1_ID, spellFallback="Stormstream Totem", textSpellFallback="STORMSTREAM TOTEM", label="%s", text="* %s *", defaultColor={r=.545,g=.361,b=.965}, hasTimer=false, yOffset=25, defaultSound="Shaman: Stormstream Totem", rank=3, priority=NHA.VOICE_PRIO_HIGH },
-    { key="ul", spellID=UNLEASH_LIFE_ID, spellFallback="Unleash Life", textSpellFallback="UNLEASH LIFE", label="%s", text="* %s *", defaultColor={r=.133,g=.773,b=.369}, hasTimer=false, yOffset=0, defaultSound="Shaman: Unleash Life", rank=4, priority=NHA.VOICE_PRIO_HIGH },
-    { key="ns", spellID=NATURES_SWIFTNESS_ID, spellFallback="Nature's Swiftness", textSpellFallback="NATURE'S SWIFTNESS", label="%s", text="* %s *", defaultColor={r=.796,g=1.000,b=.302}, hasTimer=false, yOffset=-25, defaultSound="Shaman: Nature's Swiftness", rank=7, priority=NHA.VOICE_PRIO_NORMAL, noTest=true },
-    { key="as", spellID=ANCESTRAL_SWIFTNESS_ID, spellFallback="Ancestral Swiftness", textSpellFallback="ANCESTRAL SWIFTNESS", label="%s", text="* %s *", defaultColor={r=1.000,g=.624,b=.110}, hasTimer=false, yOffset=-25, defaultSound="Shaman: Ancestral Swiftness", rank=8, priority=NHA.VOICE_PRIO_NORMAL },
-    { key="hr", spellID=HEALING_RAIN_ID, spellFallback="Healing Rain", textSpellFallback="HEALING RAIN", label="%s", text="* %s *", defaultColor={r=.102,g=.596,b=.945}, hasTimer=false, yOffset=-50, defaultSound="Shaman: Healing Rain", rank=5, priority=NHA.VOICE_PRIO_HIGH, noTest=true },
-    { key="st", spellID=SURGING_TOTEM_ID, spellFallback="Surging Totem", textSpellFallback="SURGING TOTEM", label="%s", text="* %s *", defaultColor={r=.851,g=.251,b=.745}, hasTimer=false, yOffset=-50, defaultSound="Shaman: Surging Totem", rank=6, priority=NHA.VOICE_PRIO_HIGH },
+    { key="rt", spellID=RIPTIDE_ID, spellFallback="Riptide", textSpellFallback="RIPTIDE", label="%s", text="* %s *", defaultColor={r=.133,g=.827,b=.902}, hasTimer=false, yOffset=60, defaultSound="Shaman: Riptide", rank=1, priority=NHA.VOICE_PRIO_CRITICAL },
+    { key="hst", spellID=HEALING_STREAM_ID, spellFallback="Healing Stream Totem", textSpellFallback="HEALING STREAM TOTEM", label="%s", text="* %s *", defaultColor={r=.420,g=.659,b=1.000}, hasTimer=false, yOffset=30, defaultSound="Shaman: Healing Stream Totem", rank=2, priority=NHA.VOICE_PRIO_HIGH, noTest=true },
+    { key="hstStorm", spellID=STORMSTREAM_TALENT_R1_ID, spellFallback="Stormstream Totem", textSpellFallback="STORMSTREAM TOTEM", label="%s", text="* %s *", defaultColor={r=.706,g=.549,b=1.000}, hasTimer=false, yOffset=30, defaultSound="Shaman: Stormstream Totem", rank=3, priority=NHA.VOICE_PRIO_HIGH, trackerKey="hst" },
+    { key="ul", spellID=UNLEASH_LIFE_ID, spellFallback="Unleash Life", textSpellFallback="UNLEASH LIFE", label="%s", text="* %s *", defaultColor={r=.133,g=.773,b=.369}, hasTimer=false, yOffset=0, defaultSound="Shaman: Unleash Life", rank=4, priority=NHA.VOICE_PRIO_NORMAL },
+    { key="ns", spellID=NATURES_SWIFTNESS_ID, spellFallback="Nature's Swiftness", textSpellFallback="NATURE'S SWIFTNESS", label="%s", text="* %s *", defaultColor={r=.796,g=1.000,b=.302}, hasTimer=false, yOffset=-30, defaultSound="Shaman: Nature's Swiftness", rank=8, priority=NHA.VOICE_PRIO_HIGH, noTest=true },
+    { key="as", spellID=ANCESTRAL_SWIFTNESS_ID, spellFallback="Ancestral Swiftness", textSpellFallback="ANCESTRAL SWIFTNESS", label="%s", text="* %s *", defaultColor={r=1.000,g=.624,b=.110}, hasTimer=false, yOffset=-30, defaultSound="Shaman: Ancestral Swiftness", rank=9, priority=NHA.VOICE_PRIO_HIGH },
+    { key="hr", spellID=HEALING_RAIN_ID, spellFallback="Healing Rain", textSpellFallback="HEALING RAIN", label="%s", text="* %s *", defaultColor={r=.278,g=.710,b=1.000}, hasTimer=false, yOffset=-60, defaultSound="Shaman: Healing Rain", rank=6, priority=NHA.VOICE_PRIO_NORMAL, noTest=true },
+    { key="st", spellID=SURGING_TOTEM_ID, spellFallback="Surging Totem", textSpellFallback="SURGING TOTEM", label="%s", text="* %s *", defaultColor={r=.961,g=.478,b=.878}, hasTimer=false, yOffset=-60, defaultSound="Shaman: Surging Totem", rank=7, priority=NHA.VOICE_PRIO_NORMAL },
+    { key="downpour", spellID=DOWNPOUR_CAST_ID, spellFallback="Downpour", textSpellFallback="DOWNPOUR", label="%s", text="* %s *", defaultColor={r=.200,g=.750,b=1.000}, hasTimer=true, timerCycleSec=DOWNPOUR_WINDOW_SEC, yOffset=-90, defaultSound="Shaman: Downpour", rank=5, priority=NHA.VOICE_PRIO_NORMAL, pullMuteExempt=true },
+    { key="es", spellID=EARTH_SHIELD_ID, spellFallback="Earth Shield", textSpellFallback="EARTH SHIELD", label="%s", text="* %s *", defaultColor={r=.400,g=.851,b=.400}, hasTimer=false, yOffset=-120, defaultSound="Shaman: Earth Shield", rank=10, priority=NHA.VOICE_PRIO_HIGH, pullMuteExempt=true },
+    { key="ws", spellID=WATER_SHIELD_ID, spellFallback="Water Shield", textSpellFallback="WATER SHIELD", label="%s", text="* %s *", defaultColor={r=.251,g=.651,b=1.000}, hasTimer=false, yOffset=-150, defaultSound="Shaman: Water Shield", rank=11, priority=NHA.VOICE_PRIO_HIGH, pullMuteExempt=true },
 }
 
 local DEFAULTS = { rtEnabled=true, rtSoundEnabled=true, rtSoundName="Shaman: Riptide",
     hstEnabled=true, hstSoundEnabled=true, hstSoundName="Shaman: Healing Stream Totem", hstStormEnabled=true, hstStormSoundEnabled=true, hstStormSoundName="Shaman: Stormstream Totem", ulEnabled=true, ulSoundEnabled=true, ulSoundName="Shaman: Unleash Life",
-    nsEnabled=true, nsSoundEnabled=true, nsSoundName="Shaman: Nature's Swiftness", asEnabled=true, asSoundEnabled=true, asSoundName="Shaman: Ancestral Swiftness",
-    hrEnabled=true, hrSoundEnabled=true, hrSoundName="Shaman: Healing Rain", stEnabled=true, stSoundEnabled=true, stSoundName="Shaman: Surging Totem" }
+    nsEnabled=false, nsSoundEnabled=true, nsSoundName="Shaman: Nature's Swiftness", asEnabled=true, asSoundEnabled=true, asSoundName="Shaman: Ancestral Swiftness",
+    hrEnabled=false, hrSoundEnabled=true, hrSoundName="Shaman: Healing Rain", stEnabled=true, stSoundEnabled=true, stSoundName="Shaman: Surging Totem",
+    downpourEnabled=true, downpourSoundEnabled=true, downpourSoundName="Shaman: Downpour", downpourTimerShown=true,
+    esEnabled=true, esSoundEnabled=true, esSoundName="Shaman: Earth Shield",
+    wsEnabled=true, wsSoundEnabled=true, wsSoundName="Shaman: Water Shield" }
+
+local function ReadOverrideID(baseID)
+    if not (C_Spell and C_Spell.GetOverrideSpell) then return nil end
+    local ok, override = pcall(C_Spell.GetOverrideSpell, baseID)
+    if not ok or issecretvalue(override) or type(override) ~= "number"
+        or override <= 0 or override % 1 ~= 0 then
+        return nil
+    end
+    return override
+end
 
 local function RefreshHeroFlags()
     -- Standalone talent: use the override-aware spellbook query, not a blanket
@@ -79,6 +113,12 @@ local function RefreshHeroFlags()
         NATURES_SWIFTNESS_NODE_ID, NATURES_SWIFTNESS_ENTRY_ID, NATURES_SWIFTNESS_ID)
     state.hasHealingRain = NHA.Talents.Check(
         HEALING_RAIN_NODE_ID, HEALING_RAIN_ENTRY_ID, HEALING_RAIN_ID)
+    state.hasDownpourTalent = NHA.Talents.Check(
+        DOWNPOUR_NODE_ID, DOWNPOUR_ENTRY_ID, DOWNPOUR_TALENT_ID)
+    state.hasEarthShield = NHA.IsKnownSpell(EARTH_SHIELD_ID)
+    state.hasWaterShield = NHA.IsKnownSpell(WATER_SHIELD_ID)
+    state.hasElementalOrbit = NHA.Talents.Check(
+        ELEMENTAL_ORBIT_NODE_ID, ELEMENTAL_ORBIT_ENTRY_ID, ELEMENTAL_ORBIT_SPELL_ID)
     local activeHero = NHA.Talents.ActiveHero()
     state.hasFarseer, state.hasTotemic = nil, nil
     if activeHero ~= nil then
@@ -88,9 +128,103 @@ local function RefreshHeroFlags()
 end
 
 local function SyncStormstreamFlag()
+    local overrideID = ReadOverrideID(HEALING_STREAM_ID)
+    if overrideID == STORMSTREAM_PROC_ID then
+        state.hasStormstream = true
+        return
+    end
     local maximum = state.cooldowns.hst.observedMaxCharges
     state.hasStormstream = nil
     if maximum ~= nil then state.hasStormstream = maximum >= 3 end
+end
+
+local AURA_FIELDS_OWNED = { "isFromPlayerOrPlayerPet", "sourceUnit" }
+
+local function OwnershipState(data)
+    if type(data) ~= "table" then return AURA_UNKNOWN end
+    local ownFlag = data.isFromPlayerOrPlayerPet
+    if type(ownFlag) == "boolean" then
+        return ownFlag and AURA_PRESENT or AURA_UNKNOWN
+    end
+    if data.sourceUnit == "player" then return AURA_PRESENT end
+    return AURA_UNKNOWN
+end
+
+local function FindOwnAuraOnUnit(unit, spellID)
+    local exists = AA.UnitPresence(unit)
+    if exists == nil then return AURA_UNKNOWN end
+    if exists == false then return AURA_ABSENT end
+    local result, data = AA.GetAuraBySpellID(unit, spellID, AURA_FIELDS_OWNED)
+    if result ~= AURA_PRESENT then return result end
+    return OwnershipState(data)
+end
+
+local function AnyMemberHasOwnEarthShield()
+    local units = NHA:GetGroupUnits()
+    if not units then return AURA_UNKNOWN end
+    local seen = {}
+    local sawUnknown = false
+    for _, unit in ipairs(units) do
+        local guid = AA.SafeUnitGUID(unit)
+        local canDedup = guid ~= nil
+        if not canDedup or not seen[guid] then
+            local res = FindOwnAuraOnUnit(unit, EARTH_SHIELD_ID)
+            if res == AURA_PRESENT then
+                return AURA_PRESENT
+            elseif res == AURA_UNKNOWN then
+                sawUnknown = true
+            end
+            if canDedup then seen[guid] = true end
+        end
+    end
+    return sawUnknown and AURA_UNKNOWN or AURA_ABSENT
+end
+
+local function ReadShieldSnapshots(ignoreRestrictionGate)
+    if not ignoreRestrictionGate and not AA.AllRestrictionsInactive() then return end
+    if state.hasEarthShield == true then
+        local groupRes = AnyMemberHasOwnEarthShield()
+        local selfRes = AA.GetAuraBySpellID("player", EARTH_SHIELD_SELF_AURA_ID)
+        if state.hasElementalOrbit == true then
+            if groupRes == AURA_PRESENT and selfRes == AURA_PRESENT then
+                state.esPresence = AURA_PRESENT
+            elseif groupRes == AURA_ABSENT or selfRes == AURA_ABSENT then
+                state.esPresence = AURA_ABSENT
+            end
+        else
+            if groupRes == AURA_PRESENT or selfRes == AURA_PRESENT then
+                state.esPresence = AURA_PRESENT
+            elseif groupRes == AURA_ABSENT and selfRes == AURA_ABSENT then
+                state.esPresence = AURA_ABSENT
+            end
+        end
+    end
+    if state.hasWaterShield == true then
+        local wsRes = AA.GetAuraBySpellID("player", WATER_SHIELD_ID)
+        if wsRes == AURA_PRESENT or wsRes == AURA_ABSENT then
+            state.wsPresence = wsRes
+        end
+    end
+end
+
+local function CheckDownpourReady()
+    local hrOver = ReadOverrideID(HEALING_RAIN_ID)
+    local stOver = ReadOverrideID(SURGING_TOTEM_ID)
+    local overrideDownpour = (hrOver == DOWNPOUR_CAST_ID or stOver == DOWNPOUR_CAST_ID)
+    if hrOver ~= nil and stOver ~= nil and not overrideDownpour then
+        state.downpourConsumedOverride = false
+    end
+    if overrideDownpour then
+        if state.downpourConsumedOverride then return false end
+        return true
+    end
+    if state.downpourExpire > GetTime() then return true end
+    if state.hasDownpourTalent == nil then return nil end
+    if state.hasDownpourTalent == false then return false end
+    -- Talent is known and no cast window is active: if both override reads are
+    -- secret/unreadable, availability is UNKNOWN (nil), never false.
+    if hrOver == nil and stOver == nil then return nil end
+    return false
 end
 
 local function SeedCooldowns()
@@ -109,7 +243,7 @@ local function SafeSpellName(spellID)
 end
 
 local ShamanResto = { class="SHAMAN", specIndex=3, specID=264, specName="Restoration", alerts=ALERTS, defaults=DEFAULTS, state=state,
-    extraEvents={"UNIT_SPELLCAST_SUCCEEDED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "PLAYER_SPECIALIZATION_CHANGED"},
+    extraEvents={"UNIT_AURA", "UNIT_SPELLCAST_SUCCEEDED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "PLAYER_SPECIALIZATION_CHANGED"},
     unitEvents={ UNIT_SPELLCAST_SUCCEEDED = "player" } }
 
 -- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
@@ -125,6 +259,13 @@ function ShamanResto:ClearAllState()
     state.asWasActive = false
     state.hrWasActive = false
     state.stWasActive = false
+    state.downpourWasActive = false
+    state.downpourExpire = 0
+    state.downpourConsumedOverride = false
+    state.esWasActive = false
+    state.wsWasActive = false
+    state.esPresence = nil
+    state.wsPresence = nil
     NHA.CancelModuleWork(self, KEEP_ON_CLEAR)
     -- Derived from preserved charge state: clearing it blanks the Stormstream alert post-rez.
     NHA.CooldownTracker:ResetSet(cooldownSet)
@@ -170,6 +311,32 @@ function ShamanResto:Evaluate(db)
     UpdateCooldown("as", db.asEnabled and state.hasFarseer)
     UpdateCooldown("hr", db.hrEnabled and hrAvailable)
     UpdateCooldown("st", db.stEnabled and state.hasTotemic)
+    local dpReady = false
+    if db.downpourEnabled then dpReady = CheckDownpourReady() end
+    NHA.AlertHelpers.UpdateReady(state, "downpour", dpReady)
+
+    ReadShieldSnapshots()
+    local esReady = false
+    if db.esEnabled then
+        if state.hasEarthShield == nil then esReady = nil
+        elseif state.hasEarthShield == true then
+            if state.esPresence == AURA_ABSENT then esReady = true
+            elseif state.esPresence == AURA_PRESENT then esReady = false
+            else esReady = nil end
+        end
+    end
+    NHA.AlertHelpers.UpdateReady(state, "es", esReady)
+
+    local wsReady = false
+    if db.wsEnabled then
+        if state.hasWaterShield == nil then wsReady = nil
+        elseif state.hasWaterShield == true then
+            if state.wsPresence == AURA_ABSENT then wsReady = true
+            elseif state.wsPresence == AURA_PRESENT then wsReady = false
+            else wsReady = nil end
+        end
+    end
+    NHA.AlertHelpers.UpdateReady(state, "ws", wsReady)
     NHA.Perf.Mark(state, "COOLDOWNS")
 end
 
@@ -178,6 +345,18 @@ function ShamanResto:OnActivate()
     RefreshHeroFlags()
     NHA.CooldownTracker:ActivateSet(cooldownSet)
     SeedCooldowns()
+    ReadShieldSnapshots()
+end
+
+function ShamanResto:OnRestrictionPhase(phase)
+    if phase == "ACTIVATING" then
+        -- Must read inline without AllRestrictionsInactive(): ACTIVATING is the last dispatch where aura reads resolve.
+        ReadShieldSnapshots(true)
+        NHA.ScheduleEvaluate()
+    elseif phase == "DEACTIVATED" then
+        ReadShieldSnapshots(false)
+        NHA.ScheduleEvaluate()
+    end
 end
 
 function ShamanResto:OnDeactivate()
@@ -186,6 +365,24 @@ function ShamanResto:OnDeactivate()
 end
 
 function ShamanResto:OnEvent(db, event, ...)
+    if event == "UNIT_AURA" then
+        local unit = ...
+        if issecretvalue(unit) then return true end
+        if type(unit) ~= "string"
+            or (unit ~= "player" and not unit:match("^party%d+$") and not unit:match("^raid%d+$")) then
+            return true, true
+        end
+        ReadShieldSnapshots()
+        NHA.ScheduleEvaluate()
+        return true
+    end
+    if event == "GROUP_ROSTER_UPDATE" then
+        NHA.DeferForModule(self, "shield-roster", 0.2, function()
+            ReadShieldSnapshots()
+            NHA.ScheduleEvaluate()
+        end)
+        return true
+    end
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, _, spellID = ...
         if not issecretvalue(unit) and unit ~= "player" then return true, true end
@@ -193,10 +390,26 @@ function ShamanResto:OnEvent(db, event, ...)
         if unit == "player" then
             local matchedKey
             for key, tracker in pairs(state.cooldowns) do
-                if spellID == tracker.spellID or ((key == "hr" or key == "st") and (spellID == HEALING_RAIN_ID or spellID == SURGING_TOTEM_ID)) then
+                if spellID == tracker.spellID
+                    or (key == "hst" and spellID == STORMSTREAM_PROC_ID)
+                    or ((key == "hr" or key == "st") and (spellID == HEALING_RAIN_ID or spellID == SURGING_TOTEM_ID)) then
                     matchedKey = key
                     NHA.CooldownTracker:Arm(tracker)
                 end
+            end
+            if (spellID == HEALING_RAIN_ID or spellID == SURGING_TOTEM_ID) and state.hasDownpourTalent == true then
+                state.downpourConsumedOverride = false
+                state.downpourExpire = GetTime() + DOWNPOUR_WINDOW_SEC
+                NHA.DeferForModule(self, "downpour-expiry", DOWNPOUR_WINDOW_SEC + 0.05, function()
+                    NHA.ScheduleEvaluate()
+                end)
+            elseif spellID == DOWNPOUR_CAST_ID then
+                state.downpourExpire = 0
+                state.downpourConsumedOverride = true
+            elseif spellID == EARTH_SHIELD_ID then
+                state.esPresence = AURA_PRESENT
+            elseif spellID == WATER_SHIELD_ID then
+                state.wsPresence = AURA_PRESENT
             end
             if state.nsCastLogEnabled then
                 NHA.Msg(string_format("NS cast id=%s name=%s tracker=%s", tostring(spellID),
@@ -211,6 +424,13 @@ function ShamanResto:OnEvent(db, event, ...)
        or event == "PLAYER_ENTERING_WORLD" then
         if event == "SPELLS_CHANGED" or event == "PLAYER_ENTERING_WORLD" then RefreshHeroFlags() end
         SeedCooldowns()
+        if event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ENTERING_WORLD" then
+            ReadShieldSnapshots()
+            NHA.DeferForModule(self, "shield-reconcile", 0.1, function()
+                ReadShieldSnapshots()
+                NHA.ScheduleEvaluate()
+            end)
+        end
         NHA.ScheduleEvaluate()
         return true
     end
@@ -218,9 +438,11 @@ function ShamanResto:OnEvent(db, event, ...)
         state.hasUnleashLife = nil
         state.hasNaturesSwiftness, state.hasHealingRain = nil, nil
         state.hasFarseer, state.hasTotemic = nil, nil
+        state.hasDownpourTalent, state.hasEarthShield, state.hasWaterShield, state.hasElementalOrbit = nil, nil, nil, nil
         NHA.DeferForModule(self, "talents", 0.5, function()
             RefreshHeroFlags()
             SeedCooldowns()
+            ReadShieldSnapshots()
             NHA.ScheduleEvaluate()
         end)
     end
@@ -230,11 +452,15 @@ end
 local SPELL_DUMP = {
     { name = "RIPTIDE_ID", id = RIPTIDE_ID, base = RIPTIDE_BASE_CD, charges = true },
     { name = "HEALING_STREAM_ID", id = HEALING_STREAM_ID, base = HST_BASE_CD, charges = true },
+    { name = "STORMSTREAM_PROC_ID", id = STORMSTREAM_PROC_ID },
     { name = "UNLEASH_LIFE_ID", id = UNLEASH_LIFE_ID, base = UNLEASH_LIFE_BASE_CD },
     { name = "NATURES_SWIFTNESS_ID", id = NATURES_SWIFTNESS_ID, base = NATURES_SWIFTNESS_BASE_CD },
     { name = "ANCESTRAL_SWIFTNESS_ID", id = ANCESTRAL_SWIFTNESS_ID, base = ANCESTRAL_SWIFTNESS_BASE_CD },
     { name = "HEALING_RAIN_ID", id = HEALING_RAIN_ID, base = HEALING_RAIN_BASE_CD },
     { name = "SURGING_TOTEM_ID", id = SURGING_TOTEM_ID, cooldownSpellID = HEALING_RAIN_ID, base = SURGING_TOTEM_BASE_CD },
+    { name = "DOWNPOUR_CAST_ID", id = DOWNPOUR_CAST_ID },
+    { name = "EARTH_SHIELD_ID", id = EARTH_SHIELD_ID },
+    { name = "WATER_SHIELD_ID", id = WATER_SHIELD_ID },
 }
 
 local function DumpSafeValue(value)
@@ -369,6 +595,18 @@ local function DumpHeroState()
     NHA.Msg(string_format("Hero IDs totemic=%d farseer=%d", TOTEMIC_HERO_SPEC_ID, FARSEER_HERO_SPEC_ID))
 end
 
+local function DumpWaveB2State()
+    NHA.Msg(string_format("Stormstream: hasStormstream=%s hstStormActive=%s",
+        tostring(state.hasStormstream), tostring(state.hstStormActive)))
+    NHA.Msg(string_format("Downpour: talented=%s active=%s expire=%s consumed=%s",
+        tostring(state.hasDownpourTalent), tostring(state.downpourActive),
+        DumpFormat(state.downpourExpire > 0 and (state.downpourExpire - GetTime()) or 0),
+        tostring(state.downpourConsumedOverride)))
+    NHA.Msg(string_format("Shields: esKnown=%s orbit=%s esPresence=%s esActive=%s wsKnown=%s wsPresence=%s wsActive=%s",
+        tostring(state.hasEarthShield), tostring(state.hasElementalOrbit), tostring(state.esPresence),
+        tostring(state.esActive), tostring(state.hasWaterShield), tostring(state.wsPresence), tostring(state.wsActive)))
+end
+
 ShamanResto.slashCommands = {
     ["spelldump"] = function()
         NHA.Msg("--- NHA Shaman spell dump ---")
@@ -376,6 +614,13 @@ ShamanResto.slashCommands = {
         if combatOK and DumpSafeValue(inCombat) then NHA.Msg("Combat=YES; rerun out of combat") end
         for _, entry in ipairs(SPELL_DUMP) do DumpSpell(entry) end
         DumpHeroState()
+        DumpWaveB2State()
+        for _, key in ipairs({ "rt", "hst", "ul", "ns", "as", "hr", "st" }) do DumpCooldownTracker(key) end
+    end,
+    ["debug"] = function()
+        NHA.Msg("|cffffd700Restoration Shaman Debug:|r")
+        DumpHeroState()
+        DumpWaveB2State()
         for _, key in ipairs({ "rt", "hst", "ul", "ns", "as", "hr", "st" }) do DumpCooldownTracker(key) end
     end,
     ["nslog"] = function()

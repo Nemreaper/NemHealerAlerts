@@ -75,6 +75,7 @@ local MONK_COOLDOWNS = {
     },
     rmcap = {
         spellID = RENEWING_MIST_CAST_ID,
+        duration = 9,
         mode = "charge-cap",
     },
     -- One tracker for one logical cooldown. Which spell it points at is decided by the talent.
@@ -132,9 +133,9 @@ end
 -- =============================================================
 -- The two kick rows share one y position on purpose: they are one cooldown wearing two names,
 -- and exactly one of them can ever be lit, so they can never collide.
-local KICK_Y  = 25
-local TFT_Y  =  0
-local RMCAP_Y = -25
+local KICK_Y  = 30
+local TFT_Y   =  0
+local RMCAP_Y = -30
 
 local ALERTS = {
     {
@@ -150,6 +151,7 @@ local ALERTS = {
         defaultSound = "Monk: Rushing Wind Kick",
         rank         = 2,
         priority     = NHA.VOICE_PRIO_NORMAL,
+        trackerKey   = "kick",
     },
     {
         key          = "rsk",
@@ -164,6 +166,7 @@ local ALERTS = {
         defaultSound = "Monk: Rising Sun Kick",
         rank         = 3,
         priority     = NHA.VOICE_PRIO_NORMAL,
+        trackerKey   = "kick",
         -- Test mode lights every alert at once, and these two share a line. Only the
         -- replacement is shown there, so the pair cannot draw on top of each other.
         noTest       = true,
@@ -180,7 +183,7 @@ local ALERTS = {
         yOffset      = TFT_Y,
         defaultSound = "Monk: Thunder Focus Tea",
         rank         = 1,
-        priority     = NHA.VOICE_PRIO_CRITICAL,
+        priority     = NHA.VOICE_PRIO_HIGH,
     },
     {
         key          = "rmcap",
@@ -194,7 +197,7 @@ local ALERTS = {
         yOffset      = RMCAP_Y,
         defaultSound = "Monk: Renewing Mist",
         rank         = 4,
-        priority     = NHA.VOICE_PRIO_NORMAL,
+        priority     = NHA.VOICE_PRIO_CRITICAL,
     },
 }
 

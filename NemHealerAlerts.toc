@@ -1,9 +1,9 @@
-## Interface: 120105, 120200, 120107, 120100, 120007, 120005, 120001
+## Interface: 120200, 120107, 120105, 120100, 120007, 120005, 120001
 ## Title: Nem: Healer Alerts
 ## Notes: Healer alerts for procs, cooldowns, and missing buffs. Part of the Nem suite.
 ## IconTexture: Interface\AddOns\NemHealerAlerts\Media\logo
 ## Author: Nemreaper
-## Version: 12.1.26
+## Version: 12.1.27
 ## SavedVariables: NemHealerAlertsSV, NemDiagnosticsDB
 ## X-License: MIT
 

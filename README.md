@@ -2,7 +2,7 @@
 
 Healer proc, cooldown, and missing-buff alerts with text and voice cues for WoW Retail and WoW Forever.
 
-[Download on CurseForge](https://www.curseforge.com/wow/addons/nem-healer-alerts) · [Download GitHub ZIP (v12.1.26)](https://github.com/Nemreaper/NemHealerAlerts/releases/latest) · [Nem's Nexus Discord](https://discord.gg/jCp23AmQ6P)
+[Download on CurseForge](https://www.curseforge.com/wow/addons/nem-healer-alerts) · [Download GitHub ZIP (v12.1.27)](https://github.com/Nemreaper/NemHealerAlerts/releases/latest) · [Nem's Nexus Discord](https://discord.gg/jCp23AmQ6P)
 
 ![Nem: Healer Alerts](images/cover.png)
 
@@ -17,7 +17,7 @@ Healer proc, cooldown, and missing-buff alerts with text and voice cues for WoW 
 
 ## Download and install
 
-Latest release: **v12.1.26** (see [CHANGELOG.md](CHANGELOG.md)).
+Latest release: **v12.1.27** (see [CHANGELOG.md](CHANGELOG.md)).
 
 - **CurseForge (recommended):** Install from [CurseForge](https://www.curseforge.com/wow/addons/nem-healer-alerts).
 - **Manual ZIP:** Download the latest `.zip` from [GitHub Releases](https://github.com/Nemreaper/NemHealerAlerts/releases/latest) and extract `NemHealerAlerts` into your `Interface/AddOns/` folder.
@@ -25,7 +25,7 @@ Latest release: **v12.1.26** (see [CHANGELOG.md](CHANGELOG.md)).
 
 ### Supported game versions
 
-- **World of Warcraft Retail:** Interface `120105, 120200, 120107, 120100, 120007, 120005, 120001` (`NemHealerAlerts.toc`)
+- **World of Warcraft Retail:** Interface `120200, 120107, 120105, 120100, 120007, 120005, 120001` (`NemHealerAlerts.toc`)
 - **WoW Forever (Camelot):** Interface `16001` (`NemHealerAlerts_Camelot.toc`)
 
 ## Usage

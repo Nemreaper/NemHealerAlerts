@@ -17,7 +17,9 @@ local BEACON_OF_VIRTUE_ID  = 200025
 local BEACON_OF_SAVIOR_ID  = 1244893
 local ETERNAL_FLAME_ID     = 156322
 local HOLY_SHOCK_ID        = 20473
-local JUDGMENT_ID          = 275773
+local JUDGMENT_ID            = 275773
+local JUDGMENT_AW_OVERRIDE_ID = 1241413 -- SpellID; Avenging Wrath Judgment override
+local HAMMER_OF_WRATH_ID     = 24275    -- SpellID; Hammer of Wrath override during Avenging Wrath
 local HOLY_PRISM_ID        = 114165
 local DIVINE_TOLL_ID       = 375576
 local SACRED_WEAPON_ID     = 432472   -- Holy Armaments — "Becomes Holy Bulwark after use"
@@ -291,7 +293,8 @@ state = {
 local PALADIN_COOLDOWNS = {
     virtue = { spellID = BEACON_OF_VIRTUE_ID, duration = VIRTUE_BASE_CD },
     hs = { spellID = HOLY_SHOCK_ID, duration = HOLY_SHOCK_BASE_CD, mode = "charge-cap-multi" },
-    judgment = { spellID = JUDGMENT_ID, duration = JUDGMENT_BASE_CD },
+    judgment = { spellID = JUDGMENT_ID, overrideSpellID = JUDGMENT_AW_OVERRIDE_ID,
+                 fallbackCooldownSpellID = HAMMER_OF_WRATH_ID, duration = JUDGMENT_BASE_CD },
     prism = { spellID = HOLY_PRISM_ID, duration = HOLY_PRISM_BASE_CD },
     toll = { spellID = DIVINE_TOLL_ID, duration = DIVINE_TOLL_BASE_CD },
     armaments = { spellID = SACRED_WEAPON_ID, duration = 0, mode = "charge-cap" },
@@ -308,14 +311,14 @@ end
 -- =============================================================
 -- Alert Definitions
 -- =============================================================
-local BOL_Y        =  50
-local FAITH_Y       =  25
+local BOL_Y        =  60
+local FAITH_Y       =  30
 local VIRTUE_Y      = FAITH_Y
 local PRISM_TOLL_Y  =   0
-local JUDGMENT_Y    = -25
-local HOLY_SHOCK_Y  = -50
-local HOLY_POWER_Y  = -75
-local ARMAMENTS_Y   = -100
+local JUDGMENT_Y    = -30
+local HOLY_SHOCK_Y  = -60
+local HOLY_POWER_Y  = -90
+local ARMAMENTS_Y   = -120
 
 local ALERTS = {
     {
@@ -325,12 +328,13 @@ local ALERTS = {
         textSpellFallback = "BEACON OF LIGHT",
         label        = "%s",
         text         = "* %s *",
-        defaultColor = { r = 1.000, g = 0.271, b = 0.643 },  -- #FF45A4
+        defaultColor = { r = 1.000, g = 0.420, b = 0.722 },  -- #FF6BB8
         hasTimer     = false,
         yOffset      = BOL_Y,
         defaultSound = "Paladin: Beacon of Light",
         rank         = 2,
         priority     = NHA.VOICE_PRIO_HIGH,
+        pullMuteExempt = true,
     },
     {
         key          = "faith",
@@ -345,6 +349,7 @@ local ALERTS = {
         defaultSound = "Paladin: Beacon of Faith",
         rank         = 3,
         priority     = NHA.VOICE_PRIO_HIGH,
+        pullMuteExempt = true,
     },
     {
         key          = "virtue",
@@ -353,13 +358,13 @@ local ALERTS = {
         textSpellFallback = "BEACON OF VIRTUE",
         label        = "%s",
         text         = "* %s *",
-        defaultColor = { r = 1.000, g = 0.902, b = 0.000 },  -- #FFE600
+        defaultColor = { r = 1.000, g = 0.722, b = 0.302 },  -- #FFB84D
         hasTimer     = false,
         yOffset      = VIRTUE_Y,
         defaultSound = "Paladin: Beacon of Virtue",
         noTest       = true,
         rank         = 4,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        priority     = NHA.VOICE_PRIO_NORMAL,
     },
     {
         key          = "hs",
@@ -393,12 +398,13 @@ local ALERTS = {
         key          = "hp",
         label        = "Holy Power Capped",
         text         = "* SPEND HOLY POWER *",
-        defaultColor = { r = 1.000, g = 0.200, b = 0.200 },  -- #FF3333
+        defaultColor = { r = 1.000, g = 0.439, b = 0.439 },  -- #FF7070
         hasTimer     = false,
         yOffset      = HOLY_POWER_Y,
         defaultSound = "Paladin: Spend Holy Power",
         rank         = 1,
         priority     = NHA.VOICE_PRIO_CRITICAL,
+        pullMuteExempt = true,
     },
     {
         key          = "prism",
@@ -407,7 +413,7 @@ local ALERTS = {
         textSpellFallback = "HOLY PRISM",
         label        = "%s",
         text         = "* %s *",
-        defaultColor = { r = 0.659, g = 0.333, b = 0.969 },  -- #A855F7
+        defaultColor = { r = 0.773, g = 0.545, b = 1.000 },  -- #C58BFF
         hasTimer     = false,
         yOffset      = PRISM_TOLL_Y,
         defaultSound = "Paladin: Holy Prism",
@@ -421,13 +427,13 @@ local ALERTS = {
         textSpellFallback = "DIVINE TOLL",
         label        = "%s",
         text         = "* %s *",
-        defaultColor = { r = 0.180, g = 0.420, b = 1.000 },  -- #2E6BFF
+        defaultColor = { r = 0.424, g = 0.627, b = 1.000 },  -- #6CA0FF
         hasTimer     = false,
         yOffset      = PRISM_TOLL_Y,
         defaultSound = "Paladin: Divine Toll",
         noTest       = true,
         rank         = 8,
-        priority     = NHA.VOICE_PRIO_NORMAL,
+        priority     = NHA.VOICE_PRIO_HIGH,
     },
     {
         key          = "armaments",
@@ -438,7 +444,7 @@ local ALERTS = {
         yOffset      = ARMAMENTS_Y,
         defaultSound = "Paladin: Holy Armaments",
         rank         = 9,
-        priority     = NHA.VOICE_PRIO_NORMAL,
+        priority     = NHA.VOICE_PRIO_HIGH,
     },
 }
 
@@ -452,7 +458,7 @@ local DEFAULTS = {
     faithEnabled       = true,
     faithSoundEnabled  = true,
     faithSoundName     = "Paladin: Beacon of Faith",
-    virtueEnabled      = true,
+    virtueEnabled      = false,
     virtueSoundEnabled = true,
     virtueSoundName    = "Paladin: Beacon of Virtue",
     hsEnabled          = true,
@@ -477,14 +483,14 @@ local DEFAULTS = {
     armamentsSoundName     = "Paladin: Holy Armaments",
 
     alertColors = {
-        bol       = { r = 1.000, g = 0.271, b = 0.643 },  -- #FF45A4
+        bol       = { r = 1.000, g = 0.420, b = 0.722 },  -- #FF6BB8
         faith     = { r = 0.000, g = 0.800, b = 1.000 },  -- #00CCFF
-        virtue    = { r = 1.000, g = 0.902, b = 0.000 },  -- #FFE600
+        virtue    = { r = 1.000, g = 0.722, b = 0.302 },  -- #FFB84D
         hs        = { r = 1.000, g = 0.486, b = 0.000 },  -- #FF7C00
         judgment  = { r = 1.000, g = 0.902, b = 0.000 },
-        hp        = { r = 1.000, g = 0.200, b = 0.200 },  -- #FF3333
-        prism     = { r = 0.659, g = 0.333, b = 0.969 },  -- #A855F7
-        toll      = { r = 0.180, g = 0.420, b = 1.000 },  -- #2E6BFF
+        hp        = { r = 1.000, g = 0.439, b = 0.439 },  -- #FF7070
+        prism     = { r = 0.773, g = 0.545, b = 1.000 },  -- #C58BFF
+        toll      = { r = 0.424, g = 0.627, b = 1.000 },  -- #6CA0FF
         armaments = { r = 0.580, g = 0.639, b = 0.722 },  -- #94A3B8
     },
 }
@@ -918,7 +924,8 @@ function PaladinHoly:OnEvent(db, event, ...)
                 HSTrace("guard-post")
                 NHA.ScheduleEvaluate()
             end)
-        elseif spellID == JUDGMENT_ID then
+        elseif spellID == JUDGMENT_ID or spellID == JUDGMENT_AW_OVERRIDE_ID
+            or spellID == HAMMER_OF_WRATH_ID then
             state.judgmentLastCastAt = now
             if state.judgmentLogEnabled then
                 state.judgmentLogLastCastAt = now

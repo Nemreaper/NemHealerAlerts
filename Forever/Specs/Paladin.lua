@@ -20,8 +20,9 @@ local OATH_FIELDS = { "expirationTime", "isFromPlayerOrPlayerPet", "sourceUnit" 
 local vigil = { untilAt = nil, uncertainUntil = nil }
 local oath = { presence = nil, untilAt = nil, armedFor = nil, uncertain = false }
 
-local function ResetVigil()
+local function ResetVigil(ctx)
     vigil.untilAt, vigil.uncertainUntil = nil, nil
+    if ctx and ctx.state then ctx.state.vigilExpiry = nil end
 end
 
 local function ResetOath()
@@ -137,20 +138,23 @@ NHA.Forever.NewHealerSpec({
         {
             key = "oath", kind = "custom", name = "Oath of Light", ranks = { OATH_OF_LIGHT_ID },
             node = 105330, entry = 130024,  -- TalentID, EntryID
-            sound = "Paladin: Oath of Light", priority = NHA.VOICE_PRIO_HIGH, rank = 2, yOffset = 50,
-            color = { r = 1.000, g = 0.271, b = 0.643 },  -- #FF45A4, as retail Beacon of Light
+            sound = "Paladin: Oath of Light", priority = NHA.VOICE_PRIO_HIGH, rank = 2, yOffset = 60,
+            pullMuteExempt = true,
+            color = { r = 1.000, g = 0.420, b = 0.722 },  -- #FF6BB8, as retail Beacon of Light
         },
         {
             key = "vigil", kind = "custom", name = "Light's Vigil", ranks = LIGHTS_VIGIL,
             node = 105320, entry = 130014,  -- TalentID, EntryID
-            text = "* HOLY SHOCK THE MARKED TARGET *",
-            sound = "Paladin: Light's Vigil", priority = NHA.VOICE_PRIO_NORMAL, rank = 4, yOffset = -25,
+            text = "* HOLY SHOCK MARKED *",
+            inlineTimerField = "vigilExpiry",
+            sound = "Paladin: Light's Vigil", priority = NHA.VOICE_PRIO_NORMAL, rank = 4, yOffset = -30,
+            pullMuteExempt = true,
             color = { r = 0.722, g = 0.949, b = 1.000 },  -- #B8F2FF
         },
         {
             key = "hs", kind = "ready", name = "Holy Shock", ranks = HOLY_SHOCK,
             node = 105323, entry = 130017, cooldown = 10,  -- TalentID, EntryID
-            sound = "Paladin: Holy Shock", priority = NHA.VOICE_PRIO_NORMAL, rank = 5, yOffset = -50,
+            sound = "Paladin: Holy Shock", priority = NHA.VOICE_PRIO_NORMAL, rank = 5, yOffset = -60,
             color = { r = 1.000, g = 0.486, b = 0.000 },  -- #FF7C00
         },
     },
@@ -160,13 +164,15 @@ NHA.Forever.NewHealerSpec({
         if key == "vigil" then
             local untilAt = now + VIGIL_MARK_SECONDS
             vigil.untilAt, vigil.uncertainUntil = untilAt, nil
+            ctx.state.vigilExpiry = untilAt
             NHA.DeferForModule(ctx.mod, "vigil-expiry", VIGIL_MARK_SECONDS, function()
                 if vigil.untilAt ~= untilAt then return end
                 vigil.untilAt = nil
+                ctx.state.vigilExpiry = nil
                 NHA.ScheduleEvaluate()
             end)
         elseif key == "hs" then
-            ResetVigil()
+            ResetVigil(ctx)
         elseif key == "oath" then
             oath.uncertain = false
             RecordOath(ctx, AURA_PRESENT, now + OATH_SECONDS)
@@ -181,6 +187,7 @@ NHA.Forever.NewHealerSpec({
         NHA.DeferForModule(ctx.mod, "vigil-uncertain", VIGIL_MARK_SECONDS, function()
             if vigil.uncertainUntil ~= untilAt then return end
             vigil.untilAt, vigil.uncertainUntil = nil, nil
+            ctx.state.vigilExpiry = nil
             NHA.ScheduleEvaluate()
         end)
         if oath.presence == AURA_PRESENT then
@@ -241,12 +248,18 @@ NHA.Forever.NewHealerSpec({
             local open = VigilOpen()
             if open == true then cue = ctx.SpellReady("hs") else cue = open end
         end
+        state.vigilExpiry = (cue == true) and vigil.untilAt or nil
         ctx.Update("vigil", cue)
         Perf.Mark(state, "vigil")
     end,
 
-    OnClear = function()
-        ResetVigil()
+    -- Suppress generic Holy Shock only while Vigil is enabled and positively actionable.
+    SuppressReady = function(ctx, db, healer, key)
+        return key == "hs" and ctx.state.vigilActive == true
+    end,
+
+    OnClear = function(ctx)
+        ResetVigil(ctx)
         ResetOath()
     end,
 

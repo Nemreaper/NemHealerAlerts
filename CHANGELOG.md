@@ -2,6 +2,21 @@
 
 ---
 
+## v12.1.27 — December 20, 2026
+
+### Healer Spec Accuracy, Solo Delves & 11-Locale Voice Audio
+
+- **Solo Delve eligibility.** Added Solo Delve detection (`C_PartyInfo.IsDelveInProgress`) so healer alerts activate reliably during solo delves.
+- **Preservation Evoker updates.** Added 2-charge Flameshaper and Font of Magic override tracking, `Stasis Release` handling, and dedicated `Temporal Barrier` voice audio across all 11 locales.
+- **Restoration Druid and Restoration Shaman updates.** Scoped 12.2 `Dreamsurge` `Swiftmend` tracking and fixed `Nature's Swiftness`, `Efflorescence`, and `Overgrowth`; added Restoration Shaman `Downpour`, `Stormstream`, out-of-combat `Earth Shield` group scanning, and `Water Shield` across Retail and WoW Forever.
+- **Priest and Holy Paladin updates.** Added Holy Priest `Benediction`, Discipline Priest `Void Blast` and `Entropic Rift` timer tracking, Holy Paladin `Avenging Wrath` `Judgment` override handling, and WoW Forever `Light's Vigil` deduplication.
+- **Complete 11-locale voice audio.** Shipped dedicated ElevenLabs voice cues across all 11 supported locales for all new and updated healer alerts.
+
+### Audio Coordination, Visual Polish & Profiles
+
+- **4-addon voice coordination and pull mute.** Added cross-suite 4-addon voice coordination with a `CRITICAL` fast-path and **Mute Already-Ready Spells on Pull**.
+- **HUD, Single Alert Mode, and profile upgrades.** Calibrated HUD palette luminance, added inline cast-ledger timers and `#1..#N` Single Alert Mode rank pills, enabled cross-flavor profile import, and updated to phase-locked `NemFramework` breathing, mover, and preview motion with built-in bounded DEFLATE profile import.
+
 ## v12.1.26 — December 19, 2026
 
 ### Cooldown & Combat Reliability

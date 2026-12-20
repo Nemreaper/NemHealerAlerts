@@ -13,6 +13,11 @@ local POWER_WORD_RADIANCE_ID = 194509 -- SpellID
 local MIND_BLAST_ID = 8092       -- SpellID
 local ENTROPIC_RIFT_ID = 447444  -- SpellID
 local ENTROPIC_RIFT_DURATION = 8
+local VOID_BLAST_IDS = { [450983] = true, [450404] = true, [450405] = true } -- SpellIDs; Void Blast overrides
+local DARKENING_HORIZON_NODE = 94695   -- TalentID
+local DARKENING_HORIZON_ENTRY = 125982 -- EntryID
+local DARKENING_HORIZON_SPELL = 449912 -- SpellID; Void Blast extends Entropic Rift +1s up to +3s
+local DARKENING_HORIZON_MAX_EXT = 3
 local VOIDWEAVER_SUBTREE_ID = 18
 local PWS_NORMAL_ICONS = { [135940] = true }
 
@@ -34,6 +39,7 @@ local state = {
     pwrActive = false, pwrWasActive = false,
     mbActive = false, mbWasActive = false,
     riftActive = false, riftWasActive = false, riftProcPending = false, riftExpire = 0,
+    riftExtensions = 0, hasDarkeningHorizon = nil,
     cooldowns = cooldowns,
 }
 
@@ -51,14 +57,16 @@ local function RefreshTalents()
     local hero = NHA.Talents.ActiveHero()
     state.hasVoidweaverTalent = hero ~= nil and hero == VOIDWEAVER_SUBTREE_ID or nil
     if hero ~= nil and hero ~= VOIDWEAVER_SUBTREE_ID then state.hasVoidweaverTalent = false end
+    state.hasDarkeningHorizon = NHA.Talents.Check(
+        DARKENING_HORIZON_NODE, DARKENING_HORIZON_ENTRY, DARKENING_HORIZON_SPELL)
 end
 
-local VS_Y   =  25    -- Cast Void Shield (shares axis with PW:S — mutually exclusive)
-local PWS_Y  =  25    -- Power Word: Shield (shares axis with Void Shield)
+local VS_Y   =  30    -- Cast Void Shield (shares axis with PW:S — mutually exclusive)
+local PWS_Y  =  30    -- Power Word: Shield (shares axis with Void Shield)
 local PEN_Y  =   0    -- Penance (at its charge cap)
-local PWR_Y  = -25    -- PW: Radiance (at its charge cap)
-local MB_Y   = -50    -- Mind Blast (Voidweaver-gated)
-local RIFT_Y = -75    -- Entropic Rift Active (Voidweaver)
+local PWR_Y  = -30    -- PW: Radiance (at its charge cap)
+local MB_Y   = -60    -- Mind Blast (Voidweaver-gated)
+local RIFT_Y = -90    -- Entropic Rift Active (Voidweaver)
 
 local ALERTS = {
     {
@@ -68,12 +76,13 @@ local ALERTS = {
         textSpellFallback = "VOID SHIELD",
         label        = "%s",
         text         = "* %s *",
-        defaultColor = { r = 0.600, g = 0.200, b = 0.800 },  -- Purple/void
+        defaultColor = { r = 0.816, g = 0.502, b = 1.000 },  -- #D080FF calibrated void purple
         hasTimer     = false,
         yOffset      = VS_Y,
         defaultSound = "Priest: Void Shield",
         rank         = 1,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        priority     = NHA.VOICE_PRIO_NORMAL,
+        pullMuteExempt = true,
     },
     {
         key          = "pws",
@@ -87,7 +96,7 @@ local ALERTS = {
         yOffset      = PWS_Y,
         defaultSound = "Priest: Power Word Shield",
         rank         = 2,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        priority     = NHA.VOICE_PRIO_NORMAL,
         noTest       = true,  -- shares Void Shield's axis; hidden in test mode so they don't overlap
     },
     {
@@ -125,7 +134,7 @@ local ALERTS = {
         textSpellFallback = "MIND BLAST",
         label        = "%s",
         text         = "* %s *",
-        defaultColor = { r = 0.671, g = 0.486, b = 1.000 },  -- #AB7CFF
+        defaultColor = { r = 0.745, g = 0.580, b = 1.000 },  -- #BE94FF
         hasTimer     = false,
         yOffset      = MB_Y,
         defaultSound = "Priest: Mind Blast",
@@ -138,12 +147,15 @@ local ALERTS = {
         spellFallback = "Entropic Rift",
         label        = "%s Active",
         text         = "* RIFT OPEN *",
-        defaultColor = { r = 0.486, g = 0.318, b = 0.831 },  -- #7C51D4
-        hasTimer     = false,
+        defaultColor = { r = 0.702, g = 0.533, b = 1.000 },  -- #B388FF
+        hasTimer     = true,
+        inlineTimerField = "riftExpire",
+        timerCycleSec = ENTROPIC_RIFT_DURATION,
         yOffset      = RIFT_Y,
         defaultSound = "Priest: Entropic Rift",
         rank         = 6,
         priority     = NHA.VOICE_PRIO_LOW,
+        pullMuteExempt = true,
     },
 }
 
@@ -167,15 +179,16 @@ local DEFAULTS = {
     mbSoundEnabled       = true,
     mbSoundName          = "Priest: Mind Blast",
     riftEnabled          = true,
-    riftSoundEnabled     = true,
+    riftSoundEnabled     = false,
     riftSoundName        = "Priest: Entropic Rift",
+    riftTimerShown       = true,
     alertColors          = {
-        vs   = { r = 0.600, g = 0.200, b = 0.800 },
+        vs   = { r = 0.816, g = 0.502, b = 1.000 },  -- #D080FF
         pws  = { r = 1.000, g = 1.000, b = 1.000 },
         pen  = { r = 0.055, g = 1.000, b = 0.973 },  -- #0EFFF8
         pwr  = { r = 1.000, g = 0.855, b = 0.224 },  -- #FFDA39
-        mb   = { r = 0.671, g = 0.486, b = 1.000 },  -- #AB7CFF
-        rift = { r = 0.486, g = 0.318, b = 0.831 },  -- #7C51D4
+        mb   = { r = 0.745, g = 0.580, b = 1.000 },  -- #BE94FF
+        rift = { r = 0.702, g = 0.533, b = 1.000 },  -- #B388FF
     },
 }
 
@@ -200,6 +213,7 @@ function PriestDisc:ClearAllState()
     end
     state.riftProcPending = false
     state.riftExpire = 0
+    state.riftExtensions = 0
     CT:ResetSet(cooldownSet)
 end
 
@@ -295,10 +309,24 @@ function PriestDisc:OnEvent(db, event, ...)
         end
         if spellID == MIND_BLAST_ID and state.hasVoidweaverTalent == true then
             state.riftProcPending = true
+            state.riftExtensions = 0
             state.riftExpire = GetTime() + ENTROPIC_RIFT_DURATION
             NHA.DeferForModule(self, "rift-expiry", ENTROPIC_RIFT_DURATION + 0.05, function()
                 NHA.ScheduleEvaluate()
             end)
+        elseif VOID_BLAST_IDS[spellID] and state.riftProcPending
+            and state.hasDarkeningHorizon == true
+            and state.riftExtensions < DARKENING_HORIZON_MAX_EXT
+            and state.riftExpire > GetTime() then
+            state.riftExtensions = state.riftExtensions + 1
+            state.riftExpire = state.riftExpire + 1
+            local remaining = state.riftExpire - GetTime()
+            if remaining > 0 then
+                NHA.DeferForModule(self, "rift-expiry", remaining + 0.05, function()
+                    NHA.ScheduleEvaluate()
+                end)
+            end
+            NHA.ScheduleEvaluate()
         end
         return true
     end
@@ -335,7 +363,9 @@ PriestDisc.slashCommands = {
                 key, tostring(state[key .. "Active"]), tostring(tracker.known),
                 tostring(tracker.currentCharges), tostring(tracker.maxCharges)))
         end
-        NHA.Msg("  Rift cast expiry: " .. tostring(state.riftExpire))
+        NHA.Msg("  Rift cast expiry: " .. tostring(state.riftExpire)
+            .. ", extensions: " .. tostring(state.riftExtensions)
+            .. ", Darkening Horizon: " .. tostring(state.hasDarkeningHorizon))
     end,
 }
 Perf.Attach(PriestDisc, { "SHIELD", "COOLDOWNS", "RIFT" })
