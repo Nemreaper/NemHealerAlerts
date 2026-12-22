@@ -2,6 +2,12 @@
 
 ---
 
+## v12.1.28 — December 22, 2026
+
+### Combat Frame-Rate & Hot-Path Performance
+
+- **Eliminated per-frame string and closure allocations in HUD updates and combat evaluation.** Guarded `UI.RiseFrame` calls in `OnUpdateBody`, added an IEEE-754 tenth-second timer bucket helper with cached `inlineTimerField` and per-row state keys, eliminated `Evaluate` closure allocations, and reused a 5-slot `CT.cooldownScope` buffer across cooldown events.
+
 ## v12.1.27 — December 20, 2026
 
 ### Healer Spec Accuracy, Solo Delves & 11-Locale Voice Audio

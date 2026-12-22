@@ -179,7 +179,7 @@ local function WildGrowthTraceEvent(phase, event, ...)
     end
 end
 
-local NHA_VERSION = "v12.1.27"
+local NHA_VERSION = "v12.1.28"
 
 -- =============================================================
 -- Error Isolation
@@ -1291,6 +1291,7 @@ do
     local CT = NHA.CooldownTracker
     local AMBIGUOUS_COOLDOWN_MAX = 2
     CT.activeSet, CT.wakeAt, CT.wakeGeneration = nil, nil, 0
+    CT._cooldownScopeBuf = CT._cooldownScopeBuf or {}
 
     local function Number(value)
         if not IsAccessible(value) or type(value) ~= "number" then return nil end
@@ -3006,6 +3007,29 @@ local function ApplyHudFont(fontString, path, size, flags)
     end
 end
 
+NHA._defaultTimerThresholds = {
+    { 2.0, 0.667, 1.0,   0.0 },
+    { 1.0, 1.0,   0.816, 0.0 },
+    { 0,   1.0,   0.4,   0.0 },
+}
+
+-- Matches IEEE-754 %.1f round-half-to-even without allocating a string:
+-- 16x and 4x are exact exponent shifts, and (2n+1) - 16x is exact across every
+-- half-tenth boundary by Sterbenz's lemma, avoiding binary64 rounding in x * 10.
+function NHA._TimerTenthBucket(remaining)
+    local n = math_floor(remaining * 10)
+    local d = (2 * n + 1) - remaining * 16
+    local b = remaining * 4
+    if b > d then
+        return n + 1
+    elseif b < d then
+        return n
+    elseif n % 2 == 1 then
+        return n + 1
+    end
+    return n
+end
+
 function NHA._HideRowImmediate(row)
     if not row then return end
     if row.frame then
@@ -3018,6 +3042,9 @@ function NHA._HideRowImmediate(row)
     if row.textFS then row.textFS:Hide() end
     if row.timerFS then row.timerFS:Hide() end
     row._lastRenderedText = nil
+    row._lastTenth = nil
+    row._lastColorIdx = nil
+    row._lastInlineTenth = nil
 end
 
 local function BuildAlertRows()
@@ -3088,6 +3115,14 @@ local function BuildAlertRows()
         row.tier = tier
         row.baseText = baseText
         row._lastRenderedText = baseText
+        row._lastTenth = nil
+        row._lastColorIdx = nil
+        row._lastInlineTenth = nil
+        row.activeKey     = alert.key .. "Active"
+        row.enabledKey    = alert.key .. "Enabled"
+        row.timerShownKey = alert.key .. "TimerShown"
+        row.expireKey     = alert.key .. "Expire"
+        row.timeModKey    = alert.key .. "TimeMod"
         row.timerFS, row.key, row.alert = timerFS, alert.key, alert
         f.alertRows[i] = row
     end
@@ -3143,6 +3178,9 @@ local function ApplyDisplaySettings()
         local baseText = (customText and customText ~= "") and customText or GetAlertString(row.alert, "text")
         row.baseText = baseText
         row._lastRenderedText = baseText
+        row._lastTenth = nil
+        row._lastColorIdx = nil
+        row._lastInlineTenth = nil
         row.textFS:SetText(baseText)
         row.textFS:ClearAllPoints()
         row.textFS:SetPoint("CENTER", f, "CENTER", 0, ResolveAlertY(row.alert) * scale)
@@ -3195,9 +3233,9 @@ local function OnUpdateBody(f)
 
     for _, row in ipairs(f.alertRows) do
         local key        = row.key
-        local activeKey  = key .. "Active"
+        local activeKey  = row.activeKey or (key .. "Active")
         local isActive   = mstate[activeKey]
-        local enabledKey = key .. "Enabled"
+        local enabledKey = row.enabledKey or (key .. "Enabled")
         local isEnabled  = db[enabledKey]
         local isShown    = false
 
@@ -3218,21 +3256,36 @@ local function OnUpdateBody(f)
             anyActive = true
             if activeTiers then activeTiers[row.tier or VOICE_PRIO_NORMAL] = true end
             local baseText = row.baseText or ""
-            local renderedText = baseText
+            local hasInlineTimer = false
             if row.alert and row.alert.inlineTimerField and not row.timerFS and not coreState.testMode then
                 local expire = mstate[row.alert.inlineTimerField]
                 if type(expire) == "number" and expire > now then
-                    renderedText = string_format("%s (%.1fs)", baseText, expire - now)
+                    hasInlineTimer = true
+                    local remaining = expire - now
+                    local inlineTenth = NHA._TimerTenthBucket(remaining)
+                    if row._lastInlineTenth ~= inlineTenth or row._lastRenderedText == nil then
+                        local renderedText = string_format("%s (%.1fs)", baseText, remaining)
+                        if row._lastRenderedText ~= renderedText then
+                            row.textFS:SetText(renderedText)
+                            row._lastRenderedText = renderedText
+                        end
+                        row._lastInlineTenth = inlineTenth
+                    end
                 end
             end
-            if row._lastRenderedText ~= renderedText then
-                row.textFS:SetText(renderedText)
-                row._lastRenderedText = renderedText
+            if not hasInlineTimer then
+                row._lastInlineTenth = nil
+                if row._lastRenderedText ~= baseText then
+                    row.textFS:SetText(baseText)
+                    row._lastRenderedText = baseText
+                end
             end
             row.textFS:Show()
             if row.frame then
                 if UI and UI.RiseFrame then
-                    UI.RiseFrame(row.frame)
+                    if not row.frame:IsShown() or (UI.IsFrameDissolving and UI.IsFrameDissolving(row.frame)) then
+                        UI.RiseFrame(row.frame)
+                    end
                 else
                     row.frame:Show()
                 end
@@ -3256,9 +3309,9 @@ local function OnUpdateBody(f)
         end
 
         if row.timerFS then
-            local timerShownKey = key .. "TimerShown"
-            local expireKey     = key .. "Expire"
-            local timeModKey    = key .. "TimeMod"
+            local timerShownKey = row.timerShownKey or (key .. "TimerShown")
+            local expireKey     = row.expireKey or (key .. "Expire")
+            local timeModKey    = row.timeModKey or (key .. "TimeMod")
 
             if isShown and db[timerShownKey]
                and not coreState.testMode then
@@ -3266,16 +3319,23 @@ local function OnUpdateBody(f)
                 local timeMod = mstate[timeModKey] or 1
                 local remaining = (expire - now) / timeMod
                 if remaining > 0 then
-                    row.timerFS:SetText(string_format("%.1fs", remaining))
-                    local thresholds = row.alert.timerThresholds
-                        or { { 2.0, 0.667, 1.0, 0.0 },
-                             { 1.0, 1.0, 0.816, 0.0 },
-                             { 0,   1.0, 0.4,   0.0 } }
-                    for _, t in ipairs(thresholds) do
-                        if remaining > t[1] then
-                            row.timerFS:SetTextColor(t[2], t[3], t[4])
+                    local tenth = NHA._TimerTenthBucket(remaining)
+                    if row._lastTenth ~= tenth then
+                        row.timerFS:SetText(string_format("%.1fs", remaining))
+                        row._lastTenth = tenth
+                    end
+                    local thresholds = row.alert.timerThresholds or NHA._defaultTimerThresholds
+                    local colorIdx
+                    for i = 1, #thresholds do
+                        if remaining > thresholds[i][1] then
+                            colorIdx = i
                             break
                         end
+                    end
+                    if colorIdx and row._lastColorIdx ~= colorIdx then
+                        local t = thresholds[colorIdx]
+                        row.timerFS:SetTextColor(t[2], t[3], t[4])
+                        row._lastColorIdx = colorIdx
                     end
                     row.timerFS:Show()
                 else
@@ -3346,147 +3406,155 @@ local function HideUnprovenAlerts()
     end
 end
 
+function NHA._evaluateBody()
+    local db  = NHA.db
+    local mod = NHA.activeModule
+    if not db or not db.enabled then
+        TeardownGameplayAudio()
+        ClearDisplayWinner()
+        if mod then
+            NHA.CancelModuleWork(mod)
+            if mod.ClearAllState then mod:ClearAllState() end
+        end
+        return
+    end
+
+    if not mod then ClearDisplayWinner(); return end
+
+    local deadOK, dead = pcall(UnitIsDeadOrGhost, "player")
+    if coreState.dead or not deadOK or not IsAccessible(dead) or dead ~= false then
+        TeardownGameplayAudio()
+        ClearDisplayWinner()
+        for _, alert in ipairs(mod.alerts) do mod.state[alert.key .. "Active"] = false end
+        if NHA.display then
+            for _, row in ipairs(NHA.display.alertRows) do
+                NHA._HideRowImmediate(row)
+            end
+        end
+        return
+    end
+
+    if coreState.testMode then
+        for _, alert in ipairs(mod.alerts) do
+            mod.state[alert.key .. "Active"] = db[alert.key .. "Enabled"] and not alert.noTest
+        end
+        -- Preview uses the same slot selection as live alerts, without playing voice cues.
+        if db.singleAlertMode then
+            coreState.singleActive = true
+            coreState.displayKey = ResolveDisplayWinner()
+        else
+            ClearDisplayWinner()
+        end
+        local f   = NHA.display
+        local now = GetTime()
+        if f then
+            for _, row in ipairs(f.alertRows) do
+                if row.timerFS then
+                    local alert = row.alert
+                    local shown = mod.state[row.activeKey or (row.key .. "Active")]
+                        and db[row.timerShownKey or (row.key .. "TimerShown")]
+                        and (not coreState.singleActive or row.key == coreState.displayKey)
+                    if shown then
+                        local cycle = alert.timerCycleSec or 5.0
+                        local remaining = cycle - (now % cycle)
+                        row.timerFS:SetText(string_format("%.1fs", remaining))
+                        local thresholds = alert.timerThresholds or NHA._defaultTimerThresholds
+                        for i = 1, #thresholds do
+                            if remaining > thresholds[i][1] then
+                                local t = thresholds[i]
+                                row.timerFS:SetTextColor(t[2], t[3], t[4])
+                                break
+                            end
+                        end
+                        row._lastTenth = nil
+                        row._lastColorIdx = nil
+                        row.timerFS:Show()
+                    else
+                        row._lastTenth = nil
+                        row._lastColorIdx = nil
+                        row.timerFS:Hide()
+                    end
+                end
+            end
+        end
+        if NHA._ArmDisplayOnUpdate then NHA._ArmDisplayOnUpdate() end
+        return
+    end
+
+    if SafeInGroup() ~= true and not NHA.IsActiveDelve() then
+        TeardownGameplayAudio()
+        ClearDisplayWinner()
+        if mod.ClearAllState then mod:ClearAllState() end
+        return
+    end
+    local inCombat = SafeInCombat()
+    local suppressed = ReadVehicleOverrideOrPetBattle()
+    if suppressed == false and inCombat ~= true then
+        suppressed = ReadOOCMountOrTaxi()
+    end
+    if suppressed ~= false then
+        TeardownGameplayAudio()
+        ClearDisplayWinner()
+        if mod.alerts and mod.state then
+            for _, alert in ipairs(mod.alerts) do
+                mod.state[alert.key .. "Active"] = false
+                mod.state[alert.key .. "WasActive"] = false
+                mod.state[alert.key .. "Evidence"] = nil
+            end
+        end
+        if NHA.display then
+            for _, row in ipairs(NHA.display.alertRows) do
+                NHA._HideRowImmediate(row)
+            end
+        end
+        return
+    end
+    if db.combatOnly ~= false and inCombat ~= true then
+        -- Preserve readiness latches while hiding out-of-combat alerts.
+        ClearDisplayWinner()
+        if mod.alerts and mod.state then
+            for _, alert in ipairs(mod.alerts) do
+                mod.state[alert.key .. "Active"] = false
+            end
+        end
+        return
+    end
+
+    local single = db.singleAlertMode and true or false
+    voiceDefer.armed = true
+
+    local evalLabel = mod._evaluateLabel
+    if not evalLabel then
+        evalLabel = "Evaluate:" .. (mod.specName or mod.key or "?")
+        mod._evaluateLabel = evalLabel
+    end
+    NHA.CooldownTracker.evaluating = true
+    local ok = SafeCall(evalLabel, mod.Evaluate, mod, db)
+    NHA.CooldownTracker.evaluating = false
+    if not ok then HideUnprovenAlerts(); return end
+
+    -- Disarm before anything else can call PlayAlertSound, even if Evaluate errored.
+    voiceDefer.armed = false
+
+    if single then
+        local winnerKey, winnerRank = ResolveDisplayWinner()
+        coreState.singleActive = true
+        coreState.displayKey   = winnerKey
+        FlushDeferredVoice(winnerKey, winnerRank)
+    else
+        coreState.singleActive = false
+        coreState.displayKey, coreState.ownerKey, coreState.suspendedUntil = nil, nil, nil
+        FlushDeferredVoice(nil, nil)
+    end
+
+    if NHA._ArmDisplayOnUpdate then NHA._ArmDisplayOnUpdate() end
+end
+
 Evaluate = function()
     evaluatePending = false
     evaluateGeneration = evaluateGeneration + 1
     if coreState.exiting then HideUnprovenAlerts(); return end
-    local evaluated = SafeCall("Evaluate", function()
-        local db  = NHA.db
-        local mod = NHA.activeModule
-        if not db or not db.enabled then
-            TeardownGameplayAudio()
-            ClearDisplayWinner()
-            if mod then
-                NHA.CancelModuleWork(mod)
-                if mod.ClearAllState then mod:ClearAllState() end
-            end
-            return
-        end
-
-        if not mod then ClearDisplayWinner(); return end
-
-        local deadOK, dead = pcall(UnitIsDeadOrGhost, "player")
-        if coreState.dead or not deadOK or not IsAccessible(dead) or dead ~= false then
-            TeardownGameplayAudio()
-            ClearDisplayWinner()
-            for _, alert in ipairs(mod.alerts) do mod.state[alert.key .. "Active"] = false end
-            if NHA.display then
-                for _, row in ipairs(NHA.display.alertRows) do
-                    NHA._HideRowImmediate(row)
-                end
-            end
-            return
-        end
-
-        if coreState.testMode then
-            for _, alert in ipairs(mod.alerts) do
-                mod.state[alert.key .. "Active"] = db[alert.key .. "Enabled"] and not alert.noTest
-            end
-            -- Preview uses the same slot selection as live alerts, without playing voice cues.
-            if db.singleAlertMode then
-                coreState.singleActive = true
-                coreState.displayKey = ResolveDisplayWinner()
-            else
-                ClearDisplayWinner()
-            end
-            local f   = NHA.display
-            local now = GetTime()
-            if f then
-                for _, row in ipairs(f.alertRows) do
-                    if row.timerFS then
-                        local alert = row.alert
-                        local shown = mod.state[row.key .. "Active"] and db[row.key .. "TimerShown"]
-                            and (not coreState.singleActive or row.key == coreState.displayKey)
-                        if shown then
-                            local cycle = alert.timerCycleSec or 5.0
-                            local remaining = cycle - (now % cycle)
-                            row.timerFS:SetText(string_format("%.1fs", remaining))
-                            local thresholds = alert.timerThresholds
-                                or { { 2.0, 0.667, 1.0, 0.0 },
-                                     { 1.0, 1.0, 0.816, 0.0 },
-                                     { 0,   1.0, 0.4,   0.0 } }
-                            for _, t in ipairs(thresholds) do
-                                if remaining > t[1] then
-                                    row.timerFS:SetTextColor(t[2], t[3], t[4])
-                                    break
-                                end
-                            end
-                            row.timerFS:Show()
-                        else
-                            row.timerFS:Hide()
-                        end
-                    end
-                end
-            end
-            if NHA._ArmDisplayOnUpdate then NHA._ArmDisplayOnUpdate() end
-            return
-        end
-
-        if SafeInGroup() ~= true and not NHA.IsActiveDelve() then
-            TeardownGameplayAudio()
-            ClearDisplayWinner()
-            if mod.ClearAllState then mod:ClearAllState() end
-            return
-        end
-        local inCombat = SafeInCombat()
-        local suppressed = ReadVehicleOverrideOrPetBattle()
-        if suppressed == false and inCombat ~= true then
-            suppressed = ReadOOCMountOrTaxi()
-        end
-        if suppressed ~= false then
-            TeardownGameplayAudio()
-            ClearDisplayWinner()
-            if mod.alerts and mod.state then
-                for _, alert in ipairs(mod.alerts) do
-                    mod.state[alert.key .. "Active"] = false
-                    mod.state[alert.key .. "WasActive"] = false
-                    mod.state[alert.key .. "Evidence"] = nil
-                end
-            end
-            if NHA.display then
-                for _, row in ipairs(NHA.display.alertRows) do
-                    NHA._HideRowImmediate(row)
-                end
-            end
-            return
-        end
-        if db.combatOnly ~= false and inCombat ~= true then
-            -- Preserve readiness latches while hiding out-of-combat alerts.
-            ClearDisplayWinner()
-            if mod.alerts and mod.state then
-                for _, alert in ipairs(mod.alerts) do
-                    mod.state[alert.key .. "Active"] = false
-                end
-            end
-            return
-        end
-
-        local single = db.singleAlertMode and true or false
-        voiceDefer.armed = true
-
-        NHA.CooldownTracker.evaluating = true
-        local ok = SafeCall("Evaluate:" .. (mod.specName or mod.key or "?"), function()
-            mod:Evaluate(db)
-        end)
-        NHA.CooldownTracker.evaluating = false
-        if not ok then HideUnprovenAlerts(); return end
-
-        -- Disarm before anything else can call PlayAlertSound, even if Evaluate errored.
-        voiceDefer.armed = false
-
-        if single then
-            local winnerKey, winnerRank = ResolveDisplayWinner()
-            coreState.singleActive = true
-            coreState.displayKey   = winnerKey
-            FlushDeferredVoice(winnerKey, winnerRank)
-        else
-            coreState.singleActive = false
-            coreState.displayKey, coreState.ownerKey, coreState.suspendedUntil = nil, nil, nil
-            FlushDeferredVoice(nil, nil)
-        end
-
-        if NHA._ArmDisplayOnUpdate then NHA._ArmDisplayOnUpdate() end
-    end)
+    local evaluated = SafeCall("Evaluate", NHA._evaluateBody)
     if not evaluated then HideUnprovenAlerts() end
 end
 
@@ -6019,7 +6087,17 @@ NHA:SetScript("OnEvent", function(self, event, ...)
     local CT = self.CooldownTracker
     CT.revision = (CT.revision or 0) + 1
     CT.event, CT.eventToken = event, CT.revision
-    CT.cooldownScope = event == "SPELL_UPDATE_COOLDOWN" and { ... } or nil
+    if event == "SPELL_UPDATE_COOLDOWN" then
+        local buf = CT._cooldownScopeBuf
+        if not buf then
+            buf = {}
+            CT._cooldownScopeBuf = buf
+        end
+        buf[1], buf[2], buf[3], buf[4], buf[5] = ...
+        CT.cooldownScope = buf
+    else
+        CT.cooldownScope = nil
+    end
     CT.cooldownQualified = nil
     WildGrowthTraceEvent("before", event, ...)
     -- Life events belong to the core, not to the currently available specialization.
