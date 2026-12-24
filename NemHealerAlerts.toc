@@ -4,7 +4,7 @@
 ## Category-enUS: Combat
 ## IconTexture: Interface\AddOns\NemHealerAlerts\Media\logo
 ## Author: Nemreaper
-## Version: 12.1.29
+## Version: 12.1.30
 ## SavedVariables: NemHealerAlertsSV, NemDiagnosticsDB
 ## X-License: MIT
 

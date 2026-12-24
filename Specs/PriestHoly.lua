@@ -205,13 +205,19 @@ function PriestHoly:OnDeactivate()
     CT:DeactivateSet(cooldownSet)
 end
 
+local function DeferredScheduleEvaluate()
+    NHA.ScheduleEvaluate()
+end
+
 function PriestHoly:OnEvent(db, event, ...)
     if event == "UNIT_AURA" then
         local unit = ...
-        if issecretvalue(unit) then return true end
-        if unit ~= "player" then return true, true end
-        NHA.ScheduleEvaluate()
-        return true
+        -- Registered for "player" only; a secret unit token is still player.
+        if not issecretvalue(unit) and unit ~= "player" then return true, true end
+        if not (self._deferredWork and self._deferredWork.auras) then
+            NHA.DeferForModule(self, "auras", 0.1, DeferredScheduleEvaluate)
+        end
+        return true, nil, true
     end
 
     if event == "UNIT_SPELLCAST_SUCCEEDED" then

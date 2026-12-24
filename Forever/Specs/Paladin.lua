@@ -15,10 +15,38 @@ local OATH_OF_LIGHT_ID = 1328548                        -- SpellID; the cast and
 local VIGIL_MARK_SECONDS = 30    -- Light's Vigil buff on the target (tooltip, all ranks)
 local OATH_SECONDS       = 300   -- SpellMisc DurationIndex 5 = 300000 ms
 
-local OATH_FIELDS = { "expirationTime", "isFromPlayerOrPlayerPet", "sourceUnit" }
+local OATH_FIELDS = { "expirationTime", "sourceUnit" }
+
+local ROSTER_UNITS = { player = true }
+for i = 1, 4 do ROSTER_UNITS["party" .. i] = true end
+for i = 1, 40 do ROSTER_UNITS["raid" .. i] = true end
 
 local vigil = { untilAt = nil, uncertainUntil = nil }
-local oath = { presence = nil, untilAt = nil, armedFor = nil, uncertain = false }
+local oath = { presence = nil, untilAt = nil, armedFor = nil, uncertain = false, holderGUID = nil,
+    sentGUID = nil, sentTarget = nil }
+
+local function ClearOathSent()
+    oath.sentGUID, oath.sentTarget = nil, nil
+end
+
+local function RecordOathSent(castGUID, target)
+    ClearOathSent()
+    if issecretvalue(castGUID) or type(castGUID) ~= "string" then return end
+    oath.sentGUID = castGUID
+    if not issecretvalue(target) and type(target) == "string" and target ~= "" then
+        oath.sentTarget = target
+    end
+end
+
+local function TakeOathSentTarget(castGUID)
+    local target
+    if not issecretvalue(castGUID) and type(castGUID) == "string"
+        and castGUID == oath.sentGUID then
+        target = oath.sentTarget
+    end
+    ClearOathSent()
+    return target
+end
 
 local function ResetVigil(ctx)
     vigil.untilAt, vigil.uncertainUntil = nil, nil
@@ -26,15 +54,14 @@ local function ResetVigil(ctx)
 end
 
 local function ResetOath()
-    oath.presence, oath.untilAt, oath.armedFor, oath.uncertain = nil, nil, nil, false
+    oath.presence, oath.untilAt, oath.armedFor, oath.uncertain, oath.holderGUID = nil, nil, nil, false, nil
+    ClearOathSent()
 end
 
--- Only the first instance is returned, so another Paladin's Oath cannot prove ours absent.
+-- Ownership must come from sourceUnit, never isFromPlayerOrPlayerPet.
 local function Owned(data)
-    local own = data.isFromPlayerOrPlayerPet
-    if type(own) == "boolean" then return own end
-    if data.sourceUnit == "player" then return true end
-    return nil
+    if type(data) ~= "table" then return nil end
+    return AA.IsOwnSource(data.sourceUnit) and true or nil
 end
 
 local function ReadNumber(value)
@@ -42,10 +69,10 @@ local function ReadNumber(value)
     return value
 end
 
--- PRESENT (with expiry when readable) / ABSENT / UNKNOWN across the group.
-local function GroupOath()
+-- PRESENT (with expiry when readable, and holder GUID) / ABSENT / UNKNOWN across the group.
+local function GroupOath(holderGUID)
     local units = NHA:GetGroupUnits()
-    if not units then return AURA_UNKNOWN end
+    if not units then return AURA_UNKNOWN, nil, nil end
     local seen, sawUnknown = {}, false
     for _, unit in ipairs(units) do
         local guid = AA.SafeUnitGUID(unit)
@@ -54,18 +81,38 @@ local function GroupOath()
             if exists == nil then
                 sawUnknown = true
             elseif exists then
-                local result, data = AA.GetAuraBySpellID(unit, OATH_OF_LIGHT_ID, OATH_FIELDS)
-                if result == AURA_PRESENT then
-                    if Owned(data) == true then return AURA_PRESENT, ReadNumber(data.expirationTime) end
-                    sawUnknown = true
-                elseif result ~= AURA_ABSENT then
+                local disposition = AA.UnitScanDisposition(unit, guid, holderGUID)
+                if disposition == "scan" then
+                    local result, data = AA.GetAuraBySpellID(unit, OATH_OF_LIGHT_ID, OATH_FIELDS, "HELPFUL|PLAYER")
+                    if result == AURA_PRESENT then
+                        if Owned(data) == true then
+                            return AURA_PRESENT, ReadNumber(data.expirationTime), guid
+                        end
+                        sawUnknown = true
+                    elseif result ~= AURA_ABSENT then
+                        sawUnknown = true
+                    end
+                elseif disposition == "unknown" then
                     sawUnknown = true
                 end
             end
             if guid then seen[guid] = true end
         end
     end
-    return sawUnknown and AURA_UNKNOWN or AURA_ABSENT
+    return (sawUnknown and AURA_UNKNOWN or AURA_ABSENT), nil, nil
+end
+
+local function RetireMissingOathHolder()
+    local holderGUID = oath.holderGUID
+    if holderGUID == nil or holderGUID == AA.HOLDER_UNKNOWN then return end
+    local inGroup = AA.IsGUIDInGroup(holderGUID)
+    if inGroup == true then return end
+    if inGroup == false then
+        oath.holderGUID = nil
+    end
+    if oath.presence == AURA_PRESENT then
+        oath.presence, oath.untilAt, oath.armedFor, oath.uncertain = nil, nil, nil, false
+    end
 end
 
 -- A known expiry becomes ABSENT through one self-checking one-shot, unless an unreadable
@@ -84,13 +131,15 @@ local function RecordOath(ctx, presence, untilAt)
     end)
 end
 
-local function RecordLiveOath(ctx, presence, expiresAt)
+local function RecordLiveOath(ctx, presence, expiresAt, holderGUID)
     if presence == AURA_UNKNOWN then return false end
     oath.uncertain = false
     if presence == AURA_PRESENT then
+        oath.holderGUID = holderGUID or AA.HOLDER_UNKNOWN
         local untilAt = (expiresAt and expiresAt > GetTime()) and expiresAt or nil
         RecordOath(ctx, AURA_PRESENT, untilAt or oath.untilAt)
     else
+        oath.holderGUID = nil
         RecordOath(ctx, AURA_ABSENT, nil)
     end
     return true
@@ -101,7 +150,7 @@ end
 local function ReconcileOath(ctx)
     local db = NHA.db
     if not (db and db.oathEnabled and ctx.state.talented.oath == true) then return end
-    if AA.AllRestrictionsInactive() then RecordLiveOath(ctx, GroupOath()) end
+    if AA.AllRestrictionsInactive() then RecordLiveOath(ctx, GroupOath(oath.holderGUID)) end
 end
 
 local function DeferReconcile(ctx, key, delay)
@@ -114,8 +163,8 @@ end
 -- Live out-of-restriction reads win; in combat only the cast ledger and the snapshot remain.
 local function OathPresence(ctx)
     if AA.AllRestrictionsInactive() then
-        local live, expiresAt = GroupOath()
-        if RecordLiveOath(ctx, live, expiresAt) then return live end
+        local live, expiresAt, holderGUID = GroupOath(oath.holderGUID)
+        if RecordLiveOath(ctx, live, expiresAt, holderGUID) then return live end
     end
     return oath.presence or AURA_UNKNOWN
 end
@@ -133,7 +182,8 @@ end
 
 NHA.Forever.NewHealerSpec({
     key = "PALADIN_FOREVER", class = "PALADIN", specID = 1486, specName = "Forever Paladin Healer",
-    extraEvents = { "UNIT_AURA" },
+    extraEvents = { "UNIT_AURA", "UNIT_SPELLCAST_SENT" },
+    unitEvents = { UNIT_SPELLCAST_SENT = "player" },
     alerts = {
         {
             key = "oath", kind = "custom", name = "Oath of Light", ranks = { OATH_OF_LIGHT_ID },
@@ -159,7 +209,7 @@ NHA.Forever.NewHealerSpec({
         },
     },
 
-    OnCast = function(ctx, key)
+    OnCast = function(ctx, key, _, castGUID)
         local now = GetTime()
         if key == "vigil" then
             local untilAt = now + VIGIL_MARK_SECONDS
@@ -175,6 +225,8 @@ NHA.Forever.NewHealerSpec({
             ResetVigil(ctx)
         elseif key == "oath" then
             oath.uncertain = false
+            local target = TakeOathSentTarget(castGUID)
+            oath.holderGUID = AA.ResolveGroupUnitGUIDByName(target) or AA.HOLDER_UNKNOWN
             RecordOath(ctx, AURA_PRESENT, now + OATH_SECONDS)
         end
     end,
@@ -192,23 +244,36 @@ NHA.Forever.NewHealerSpec({
         end)
         if oath.presence == AURA_PRESENT then
             oath.uncertain = true
+            oath.holderGUID = AA.HOLDER_UNKNOWN
         elseif oath.presence == AURA_ABSENT then
             oath.presence = nil
         end
     end,
 
     OnEvent = function(ctx, db, event, ...)
+        if event == "UNIT_SPELLCAST_SENT" then
+            local unit, target, castGUID, spellID = ...
+            if not issecretvalue(unit) and type(unit) == "string" and unit == "player" then
+                if not issecretvalue(spellID) and type(spellID) == "number" and spellID == OATH_OF_LIGHT_ID then
+                    RecordOathSent(castGUID, target)
+                end
+            end
+            return true, true
+        end
         if event == "UNIT_AURA" then
             local unit = ...
-            if issecretvalue(unit) then return true end
-            if type(unit) ~= "string"
-                or (unit ~= "player" and not unit:match("^party%d+$") and not unit:match("^raid%d+$")) then
+            if issecretvalue(unit) then return true, true end
+            if type(unit) ~= "string" or not ROSTER_UNITS[unit] then
                 return true, true
             end
-            DeferReconcile(ctx, "auras", 0.1)
-            return true
+            if NHA.SafeInCombat() ~= false then return true, true end
+            if not (ctx.mod._deferredWork and ctx.mod._deferredWork.auras) then
+                DeferReconcile(ctx, "auras", 0.1)
+            end
+            return true, nil, true
         end
         if event == "GROUP_ROSTER_UPDATE" then
+            RetireMissingOathHolder()
             DeferReconcile(ctx, "roster", 0.2)
             return true
         end
@@ -227,7 +292,7 @@ NHA.Forever.NewHealerSpec({
         if phase == "ACTIVATING" then
             local db = NHA.db
             if db and db.oathEnabled and ctx.state.talented.oath == true then
-                RecordLiveOath(ctx, GroupOath())
+                RecordLiveOath(ctx, GroupOath(oath.holderGUID))
             end
         end
         NHA.ScheduleEvaluate()
@@ -260,7 +325,12 @@ NHA.Forever.NewHealerSpec({
 
     OnClear = function(ctx)
         ResetVigil(ctx)
-        ResetOath()
+        if NHA.CooldownTracker.preserveTrackers and oath.presence == AURA_ABSENT then
+            oath.untilAt, oath.armedFor, oath.uncertain, oath.holderGUID = nil, nil, false, nil
+            ClearOathSent()
+        else
+            ResetOath()
+        end
     end,
 
     Debug = function()

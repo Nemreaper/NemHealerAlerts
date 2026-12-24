@@ -629,20 +629,25 @@ EvokerPres.slashCommands = {
     end,
 }
 
+local function DeferredScheduleEvaluate()
+    NHA.ScheduleEvaluate()
+end
+
 -- =============================================================
 -- OnEvent
 -- =============================================================
 function EvokerPres:OnEvent(db, event, ...)
     if event == "UNIT_AURA" then
         local unit = ...
-        -- Nothing evaluated here reads an ally's auras.
-        if issecretvalue(unit) then return true end
-        if unit ~= "player" then return true, true end
+        -- Registered for "player" only; a secret unit token is still player.
+        if not issecretvalue(unit) and unit ~= "player" then return true, true end
         -- Merithra and Stasis proc as player state, and the override chain names them.
         state.merithraDirty = true
         state.stasisDirty = true
-        NHA.ScheduleEvaluate()
-        return true
+        if not (self._deferredWork and self._deferredWork.auras) then
+            NHA.DeferForModule(self, "auras", 0.1, DeferredScheduleEvaluate)
+        end
+        return true, nil, true
     end
 
     if event == "SPELL_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_CHARGES" then

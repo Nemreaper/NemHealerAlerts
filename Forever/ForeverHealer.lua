@@ -238,7 +238,7 @@ function Forever.NewHealerSpec(def)
 
     function mod:OnEvent(db, event, ...)
         if event == "UNIT_SPELLCAST_SUCCEEDED" then
-            local unit, _, spellID = ...
+            local unit, castGUID, spellID = ...
             if issecretvalue(unit) then return true end
             if unit ~= "player" then return true, true end
             if issecretvalue(spellID) then
@@ -254,7 +254,7 @@ function Forever.NewHealerSpec(def)
                         NHA.ScheduleEvaluate()
                     end)
                 end
-                if def.OnCast then def.OnCast(ctx, key, spellID) end
+                if def.OnCast then def.OnCast(ctx, key, spellID, castGUID) end
                 NHA.ScheduleEvaluate()
             end
             return true
@@ -268,8 +268,8 @@ function Forever.NewHealerSpec(def)
             return true
         end
         if def.OnEvent then
-            local handled, ignored = def.OnEvent(ctx, db, event, ...)
-            if handled then return true, ignored end
+            local handled, ignored, deferred = def.OnEvent(ctx, db, event, ...)
+            if handled then return true, ignored, deferred end
         end
         if RANK_EVENTS[event] then RefreshRanks() end
         if SEED_EVENTS[event] then

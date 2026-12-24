@@ -183,7 +183,7 @@ local function WildGrowthTraceEvent(phase, event, ...)
     end
 end
 
-local NHA_VERSION = "v12.1.29"
+local NHA_VERSION = "v12.1.30"
 
 -- =============================================================
 -- Error Isolation
@@ -1423,6 +1423,7 @@ do
             set.trackers[key] = {
                 key = key, spellID = definition.spellID,
                 cooldownSpellID = definition.cooldownSpellID,
+                overrideSpellID = definition.overrideSpellID,
                 fallbackCooldownSpellID = definition.fallbackCooldownSpellID,
                 fallbackDuration = definition.fallbackDuration,
                 baseDuration = definition.duration, duration = definition.duration,
@@ -1833,6 +1834,7 @@ do
         c.shouldAurasBeSecret     = IsFunc(C_Secrets, "ShouldAurasBeSecret")
         c.getRestrictionState     = IsFunc(C_RestrictedActions, "GetAddOnRestrictionState")
         c.getUnitAuraBySpellID    = IsFunc(C_UnitAuras, "GetUnitAuraBySpellID")
+        c.getUnitAuras            = IsFunc(C_UnitAuras, "GetUnitAuras")
 
         c.alwaysSecret    = EnumNumber("SecrecyLevel", "AlwaysSecret")
         c.stateInactive   = EnumNumber("AddOnRestrictionState", "Inactive")
@@ -1928,6 +1930,12 @@ do
         return ReadUnitBool(UnitExists, unit)
     end
 
+    -- Tri-state so a readable "not visible" stays distinguishable from an unreadable one.
+    function AA.UnitVisible(unit)
+        if type(unit) ~= "string" or unit == "" then return false end
+        return ReadUnitBool(UnitIsVisible, unit)
+    end
+
     -- nil means "cannot dedup on this unit"; it is never returned as a usable key.
     function AA.SafeUnitGUID(unit)
         local ok, guid = pcall(UnitGUID, unit)
@@ -1935,6 +1943,108 @@ do
             return nil
         end
         return guid
+    end
+
+    -- Sentinel stored when PRESENT is known (e.g. own cast) but the holder GUID could not be resolved.
+    -- Prevents skipping out-of-range units until a readable scan or full visible roster resolves it.
+    local HOLDER_UNKNOWN = {}
+    AA.HOLDER_UNKNOWN = HOLDER_UNKNOWN
+
+    -- Group-scan disposition for an existing roster unit:
+    --   "scan"    = readable UnitIsVisible == true
+    --   "skip"    = readable UnitIsVisible == false AND readable unitGUID ~= lastHolderGUID
+    --               (never skips when lastHolderGUID is AA.HOLDER_UNKNOWN)
+    --   "unknown" = unreadable visibility, OR readable UnitIsVisible == false with unreadable GUID,
+    --               unresolved cast holder (AA.HOLDER_UNKNOWN), or matching lastHolderGUID
+    function AA.UnitScanDisposition(unit, unitGUID, lastHolderGUID)
+        local visible = AA.UnitVisible(unit)
+        if visible == true then return "scan" end
+        if visible == false then
+            if lastHolderGUID == HOLDER_UNKNOWN then
+                return "unknown"
+            end
+            if not issecretvalue(unitGUID) and type(unitGUID) == "string" and unitGUID ~= "" then
+                if lastHolderGUID == nil then
+                    return "skip"
+                end
+                if not issecretvalue(lastHolderGUID) and type(lastHolderGUID) == "string"
+                    and unitGUID ~= lastHolderGUID then
+                    return "skip"
+                end
+            end
+        end
+        return "unknown"
+    end
+
+    -- Matches a UNIT_SPELLCAST_SENT target name against the current roster and returns
+    -- that unit's readable GUID, or nil when unreadable, unmatched, or ambiguous.
+    function AA.ResolveGroupUnitGUIDByName(targetName)
+        if issecretvalue(targetName) or type(targetName) ~= "string" or targetName == "" then
+            return nil
+        end
+        local units = NHA:GetGroupUnits()
+        if not units then return nil end
+        local okRealm, myRealm = pcall(GetRealmName)
+        if not okRealm or issecretvalue(myRealm) or type(myRealm) ~= "string" or myRealm == "" then
+            myRealm = nil
+        end
+        local normalizedMyRealm = myRealm and myRealm:gsub("%s+", "") or nil
+        local matchedGUID
+        for _, unit in ipairs(units) do
+            if AA.UnitPresence(unit) == true then
+                local okName, name, realm = pcall(UnitName, unit)
+                if okName and not issecretvalue(name) and not issecretvalue(realm)
+                    and type(name) == "string" and name ~= "" then
+                    local matched = (targetName == name)
+                    if not matched and type(realm) == "string" and realm ~= "" then
+                        local normRealm = realm:gsub("%s+", "")
+                        matched = (targetName == (name .. "-" .. realm))
+                            or (targetName == (name .. "-" .. normRealm))
+                    elseif not matched and (realm == nil or realm == "") and myRealm then
+                        matched = (targetName == (name .. "-" .. myRealm))
+                            or (targetName == (name .. "-" .. normalizedMyRealm))
+                    end
+                    if matched then
+                        local guid = AA.SafeUnitGUID(unit)
+                        if guid == nil then return nil end
+                        if matchedGUID == nil then
+                            matchedGUID = guid
+                        elseif matchedGUID ~= guid then
+                            return nil
+                        end
+                    end
+                end
+            end
+        end
+        return matchedGUID
+    end
+
+    -- Tri-state roster membership check for a stored holder GUID:
+    --   true  = a unit in the current roster has a matching readable GUID
+    --   false = roster and every existing unit's GUID are readable, and none matched
+    --   nil   = roster unreadable, or any existing unit's existence/GUID is unreadable
+    function AA.IsGUIDInGroup(targetGUID)
+        if issecretvalue(targetGUID) or type(targetGUID) ~= "string" or targetGUID == "" then
+            return nil
+        end
+        local units = NHA:GetGroupUnits()
+        if not units then return nil end
+        local sawUnreadable = false
+        for _, unit in ipairs(units) do
+            local exists = AA.UnitPresence(unit)
+            if exists == nil then
+                sawUnreadable = true
+            elseif exists == true then
+                local guid = AA.SafeUnitGUID(unit)
+                if guid == nil then
+                    sawUnreadable = true
+                elseif guid == targetGUID then
+                    return true
+                end
+            end
+        end
+        if sawUnreadable then return nil end
+        return false
     end
 
     local snapshot = {}
@@ -2089,7 +2199,24 @@ do
         return out
     end
 
-    function AA.GetAuraBySpellID(unit, spellID, fields)
+    -- Ownership must come from sourceUnit, never isFromPlayerOrPlayerPet (which is
+    -- true for any player character, including co-healers).
+    function AA.IsOwnSource(sourceUnit)
+        if issecretvalue(sourceUnit) or type(sourceUnit) ~= "string" or sourceUnit == "" then
+            return false
+        end
+        if sourceUnit == "player" then return true end
+        local unitIsUnit = rawget(_G, "UnitIsUnit")
+        if type(unitIsUnit) == "function" then
+            local ok, same = pcall(unitIsUnit, "player", sourceUnit)
+            if ok and not issecretvalue(same) and same == true then
+                return true
+            end
+        end
+        return false
+    end
+
+    function AA.GetAuraBySpellID(unit, spellID, fields, filter)
         if SafeInCombat() ~= false then return AA.UNKNOWN end
         local c = Caps()
         if not c.getUnitAuraBySpellID then return AA.UNKNOWN end
@@ -2097,6 +2224,30 @@ do
         if type(spellID) ~= "number" or spellID <= 0 then return AA.UNKNOWN end
         if fields ~= nil and (type(fields) ~= "table" or not ValidFieldList(fields)) then
             return AA.UNKNOWN
+        end
+        if filter ~= nil and (issecretvalue(filter) or type(filter) ~= "string" or filter == "") then
+            return AA.UNKNOWN
+        end
+
+        -- Out-of-combat filtered scan prevents a co-healer's matching buff from
+        -- shadowing ours when GetUnitAuraBySpellID returns only the first instance.
+        if filter and c.getUnitAuras then
+            local okList, list = pcall(C_UnitAuras.GetUnitAuras, unit, filter)
+            if okList and not issecretvalue(list) and type(list) == "table" then
+                for i = 1, #list do
+                    local entry = list[i]
+                    if not issecretvalue(entry) and type(entry) == "table" then
+                        local okID, entrySpellID = ReadField(entry, "spellId")
+                        if okID and entrySpellID == spellID then
+                            observed[spellID] = true
+                            if fields == nil or #fields == 0 then return AA.PRESENT end
+                            local data = Sanitize(entry, fields)
+                            if data == nil then return AA.UNKNOWN end
+                            return AA.PRESENT, data
+                        end
+                    end
+                end
+            end
         end
 
         local ok, aura = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, spellID)
@@ -2626,7 +2777,20 @@ local Evaluate
 -- =============================================================
 local evaluatePending = false
 local evaluateGeneration = 0
+local dispatching = false
+local dispatchEvalRequested = false
+local dispatchEvalDelay = nil
+
 local function ScheduleEvaluate(delay)
+    if dispatching then
+        if not dispatchEvalRequested then
+            dispatchEvalRequested = true
+            dispatchEvalDelay = delay
+        elseif delay == nil or (dispatchEvalDelay ~= nil and delay < dispatchEvalDelay) then
+            dispatchEvalDelay = delay
+        end
+        return
+    end
     if evaluatePending then return end
     evaluatePending = true
     local generation = evaluateGeneration
@@ -6163,7 +6327,7 @@ local function HandleEvent(self, event, ...)
 
     mod, db = self.activeModule, self.db
     if not mod then return end
-    if coreState.dead and event ~= "PLAYER_DEAD" and event ~= "PLAYER_ALIVE" then return end
+    if coreState.dead and event ~= "PLAYER_DEAD" and event ~= "PLAYER_ALIVE" then return true end
 
     if event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
         local unit = ...
@@ -6293,14 +6457,28 @@ NHA:SetScript("OnEvent", function(self, event, ...)
         or event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ALIVE") then
         CT:SeedSet(set)
     end
+    local priorDispatching = dispatching
+    local priorRequested, priorDelay = dispatchEvalRequested, dispatchEvalDelay
+    dispatching = true
+    dispatchEvalRequested, dispatchEvalDelay = false, nil
     local ok, result = pcall(HandleEvent, self, event, ...)
+    local evalRequested, evalDelay = dispatchEvalRequested, dispatchEvalDelay
+    dispatching = priorDispatching
+    dispatchEvalRequested, dispatchEvalDelay = priorRequested, priorDelay
     -- Commit the source-qualified projection in this dispatch, before an already
     -- queued audio/owner callback can consume the previous Active/Evidence revision.
     -- Spec modules that explicitly coalesce/defer an event (e.g. 0.1s raid UNIT_AURA)
     -- return truthy via HandleEvent so Evaluate() runs on the coalesced callback
     -- under its own observation-revision guard.
-    if ok and not result and self.activeModule and self.db and event ~= "ADDON_LOADED" and event ~= "PLAYER_LOGIN" then
-        Evaluate()
+    if ok then
+        if not result and self.activeModule and self.db and event ~= "ADDON_LOADED" and event ~= "PLAYER_LOGIN" then
+            Evaluate()
+            if evalRequested and evalDelay and evalDelay > 0 then
+                ScheduleEvaluate(evalDelay)
+            end
+        elseif evalRequested then
+            ScheduleEvaluate(evalDelay)
+        end
     end
     WildGrowthTraceEvent("after", event, ...)
     CT.event, CT.eventToken, CT.cooldownScope, CT.cooldownQualified = nil, nil, nil, nil

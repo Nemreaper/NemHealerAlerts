@@ -2,6 +2,22 @@
 
 ---
 
+## v12.1.30 — December 24, 2026
+
+### Combat Aura Reliability & Hot-Path Performance
+
+- **Skipped in-combat secret aura churn and reduced cooldown GC.** Suppressed deferred `UNIT_AURA` coalescing while in combat and eliminated hot-path dead-player and cooldown evaluation garbage collection.
+- **Co-healer aura ownership filtering.** Filtered player-owned group buffs via `sourceUnit` and `HELPFUL|PLAYER` so buffs cast by co-healers no longer mask your own missing buffs.
+- **Out-of-range and offline non-holder skips with holder GUID tracking.** Tracked cast holder GUIDs across Holy Paladin Beacons, Restoration Shaman Earth Shield, and WoW Forever Oath of Light so out-of-range or offline non-holders no longer stall buff scans, and retired holders cleanly when they leave the group.
+- **Preserved absent buff states across death and passed through `overrideSpellID`.** Prevented death resets from hiding already-missing buffs until re-applied, and forwarded `overrideSpellID` cleanly through cooldown tracker definitions.
+
+### Healer Spec & WoW Forever Accuracy
+
+- **Holy Paladin Beacon reconciliation.** Reconciled Beacon presence and cast holder state cleanly across combat transitions, roster updates, and group scans.
+- **Restoration Shaman Elemental Orbit dual Earth Shield tracking.** Tracked self and ally Earth Shield slots independently when Elemental Orbit is talented so missing either target alerts accurately.
+- **Preservation Evoker, Priest, and Restoration Druid fixes.** Preserved proc evaluation on secret player `UNIT_AURA` events with coalesced scheduling for Preservation Evoker, Discipline Priest, and Holy Priest, and prevented duplicate solo Restoration Druid Lifebloom timer rescheduling.
+- **WoW Forever coalescing and holder parity.** Brought WoW Forever Paladin and Shaman aura coalescing, ownership filtering, death preservation, and cast holder tracking into parity with Retail.
+
 ## v12.1.29 — December 23, 2026
 
 ### Combat Frame-Rate & Hot-Path Performance

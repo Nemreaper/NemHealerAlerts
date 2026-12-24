@@ -50,6 +50,7 @@ local state = {
     rtActive = false, hstActive = false, hstWasActive = false, hstStormActive = false, hstStormWasActive = false, ulActive = false, nsActive = false, asActive = false, hrActive = false, stActive = false,
     downpourActive = false, downpourWasActive = false, downpourExpire = 0, downpourConsumedOverride = false,
     esActive = false, esWasActive = false, esPresence = nil,
+    esAlly = nil, esSelf = nil, esAllyHolder = nil, esSentGUID = nil, esSentTarget = nil,
     wsActive = false, wsWasActive = false, wsPresence = nil,
     hasTotemic = false, hasFarseer = false, hasStormstream = false,
     hasDownpourTalent = nil, hasEarthShield = nil, hasWaterShield = nil, hasElementalOrbit = nil,
@@ -138,53 +139,132 @@ local function SyncStormstreamFlag()
     if maximum ~= nil then state.hasStormstream = maximum >= 3 end
 end
 
-local AURA_FIELDS_OWNED = { "isFromPlayerOrPlayerPet", "sourceUnit" }
+local AURA_FIELDS_OWNED = { "sourceUnit" }
 
 local function OwnershipState(data)
     if type(data) ~= "table" then return AURA_UNKNOWN end
-    local ownFlag = data.isFromPlayerOrPlayerPet
-    if type(ownFlag) == "boolean" then
-        return ownFlag and AURA_PRESENT or AURA_UNKNOWN
-    end
-    if data.sourceUnit == "player" then return AURA_PRESENT end
-    return AURA_UNKNOWN
+    return AA.IsOwnSource(data.sourceUnit) and AURA_PRESENT or AURA_UNKNOWN
 end
 
 local function FindOwnAuraOnUnit(unit, spellID)
     local exists = AA.UnitPresence(unit)
     if exists == nil then return AURA_UNKNOWN end
     if exists == false then return AURA_ABSENT end
-    local result, data = AA.GetAuraBySpellID(unit, spellID, AURA_FIELDS_OWNED)
+    local result, data = AA.GetAuraBySpellID(unit, spellID, AURA_FIELDS_OWNED, "HELPFUL|PLAYER")
     if result ~= AURA_PRESENT then return result end
     return OwnershipState(data)
 end
 
-local function AnyMemberHasOwnEarthShield()
+local function ClearESSent()
+    state.esSentGUID = nil
+    state.esSentTarget = nil
+end
+
+local function RecordESSent(castGUID, target)
+    ClearESSent()
+    if issecretvalue(castGUID) or type(castGUID) ~= "string" then return end
+    state.esSentGUID = castGUID
+    if not issecretvalue(target) and type(target) == "string" and target ~= "" then
+        state.esSentTarget = target
+    end
+end
+
+local function TakeESSentTarget(castGUID)
+    local target
+    if not issecretvalue(castGUID) and type(castGUID) == "string"
+       and castGUID == state.esSentGUID then
+        target = state.esSentTarget
+    end
+    ClearESSent()
+    return target
+end
+
+local function ClassifyESTarget(target)
+    if issecretvalue(target) or type(target) ~= "string" or target == "" then return nil end
+    local ok, myName, myRealm = pcall(UnitName, "player")
+    if not ok or issecretvalue(myName) or type(myName) ~= "string" or myName == "" then
+        return nil
+    end
+    if issecretvalue(myRealm) then return nil end
+    if target == myName then return "self" end
+    if type(myRealm) == "string" and myRealm ~= "" and target == (myName .. "-" .. myRealm) then
+        return "self"
+    end
+    local okR, realm = pcall(GetRealmName)
+    if okR and not issecretvalue(realm) and type(realm) == "string" and realm ~= "" then
+        local normalizedRealm = realm:gsub("%s+", "")
+        if target == (myName .. "-" .. realm) or target == (myName .. "-" .. normalizedRealm) then
+            return "self"
+        end
+    end
+    return "ally"
+end
+
+local function AnyMemberHasOwnEarthShield(holderGUID)
     local units = NHA:GetGroupUnits()
-    if not units then return AURA_UNKNOWN end
+    if not units then return AURA_UNKNOWN, nil end
     local seen = {}
     local sawUnknown = false
     for _, unit in ipairs(units) do
         local guid = AA.SafeUnitGUID(unit)
         local canDedup = guid ~= nil
         if not canDedup or not seen[guid] then
-            local res = FindOwnAuraOnUnit(unit, EARTH_SHIELD_ID)
-            if res == AURA_PRESENT then
-                return AURA_PRESENT
-            elseif res == AURA_UNKNOWN then
+            local exists = AA.UnitPresence(unit)
+            if exists == nil then
                 sawUnknown = true
+            elseif exists == true then
+                local disposition = AA.UnitScanDisposition(unit, guid, holderGUID)
+                if disposition == "scan" then
+                    local res = FindOwnAuraOnUnit(unit, EARTH_SHIELD_ID)
+                    if res == AURA_PRESENT then
+                        return AURA_PRESENT, guid
+                    elseif res == AURA_UNKNOWN then
+                        sawUnknown = true
+                    end
+                elseif disposition == "unknown" then
+                    sawUnknown = true
+                end
             end
             if canDedup then seen[guid] = true end
         end
     end
-    return sawUnknown and AURA_UNKNOWN or AURA_ABSENT
+    return (sawUnknown and AURA_UNKNOWN or AURA_ABSENT), nil
+end
+
+local function RetireMissingEarthShieldHolder()
+    local holderGUID = state.esAllyHolder
+    if holderGUID == nil or holderGUID == AA.HOLDER_UNKNOWN then return end
+    local inGroup = AA.IsGUIDInGroup(holderGUID)
+    if inGroup == true then return end
+    if inGroup == false then
+        state.esAllyHolder = nil
+    end
+    if state.esAlly == AURA_PRESENT then
+        state.esAlly = nil
+    end
+    if state.esPresence == AURA_PRESENT then
+        if state.hasElementalOrbit == true or state.esSelf ~= AURA_PRESENT then
+            state.esPresence = nil
+        end
+    end
 end
 
 local function ReadShieldSnapshots(ignoreRestrictionGate)
     if not ignoreRestrictionGate and not AA.AllRestrictionsInactive() then return end
+    if NHA.SafeInCombat() ~= false then return end
     if state.hasEarthShield == true then
-        local groupRes = AnyMemberHasOwnEarthShield()
+        local groupRes, holderGUID = AnyMemberHasOwnEarthShield(state.esAllyHolder)
         local selfRes = AA.GetAuraBySpellID("player", EARTH_SHIELD_SELF_AURA_ID)
+        if groupRes == AURA_PRESENT then
+            state.esAlly = AURA_PRESENT
+            state.esAllyHolder = holderGUID or AA.HOLDER_UNKNOWN
+        elseif groupRes == AURA_ABSENT then
+            state.esAlly = AURA_ABSENT
+            state.esAllyHolder = nil
+        else
+            state.esAlly = nil
+        end
+        state.esSelf = (selfRes ~= AURA_UNKNOWN) and selfRes or nil
         if state.hasElementalOrbit == true then
             if groupRes == AURA_PRESENT and selfRes == AURA_PRESENT then
                 state.esPresence = AURA_PRESENT
@@ -243,8 +323,8 @@ local function SafeSpellName(spellID)
 end
 
 local ShamanResto = { class="SHAMAN", specIndex=3, specID=264, specName="Restoration", alerts=ALERTS, defaults=DEFAULTS, state=state,
-    extraEvents={"UNIT_AURA", "UNIT_SPELLCAST_SUCCEEDED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "PLAYER_SPECIALIZATION_CHANGED"},
-    unitEvents={ UNIT_SPELLCAST_SUCCEEDED = "player" } }
+    extraEvents={"UNIT_AURA", "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "PLAYER_SPECIALIZATION_CHANGED"},
+    unitEvents={ UNIT_SPELLCAST_SENT = "player", UNIT_SPELLCAST_SUCCEEDED = "player" } }
 
 -- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
 local KEEP_ON_CLEAR = { talents = true }
@@ -264,8 +344,19 @@ function ShamanResto:ClearAllState()
     state.downpourConsumedOverride = false
     state.esWasActive = false
     state.wsWasActive = false
-    state.esPresence = nil
-    state.wsPresence = nil
+    ClearESSent()
+    if NHA.CooldownTracker.preserveTrackers then
+        if state.esPresence ~= AURA_ABSENT then state.esPresence = nil end
+        if state.wsPresence ~= AURA_ABSENT then state.wsPresence = nil end
+        if state.esAlly ~= AURA_ABSENT then state.esAlly = nil end
+        if state.esSelf ~= AURA_ABSENT then state.esSelf = nil end
+    else
+        state.esPresence = nil
+        state.wsPresence = nil
+        state.esAlly = nil
+        state.esSelf = nil
+    end
+    state.esAllyHolder = nil
     NHA.CancelModuleWork(self, KEEP_ON_CLEAR)
     -- Derived from preserved charge state: clearing it blanks the Stormstream alert post-rez.
     NHA.CooldownTracker:ResetSet(cooldownSet)
@@ -376,21 +467,32 @@ end
 function ShamanResto:OnEvent(db, event, ...)
     if event == "UNIT_AURA" then
         local unit = ...
-        if issecretvalue(unit) then return true end
+        if issecretvalue(unit) then return true, true end
         if type(unit) ~= "string" or not ROSTER_UNITS[unit] then
             return true, true
         end
+        if NHA.SafeInCombat() ~= false then return true, true end
         if not (self._deferredWork and self._deferredWork.auras) then
             NHA.DeferForModule(self, "auras", 0.1, DeferredShieldRefresh)
         end
         return true, nil, true
     end
     if event == "GROUP_ROSTER_UPDATE" then
+        RetireMissingEarthShieldHolder()
         NHA.DeferForModule(self, "shield-roster", 0.2, DeferredShieldRefresh)
         return true
     end
+    if event == "UNIT_SPELLCAST_SENT" then
+        local unit, target, castGUID, spellID = ...
+        if not issecretvalue(unit) and type(unit) == "string" and unit == "player" then
+            if not issecretvalue(spellID) and type(spellID) == "number" and spellID == EARTH_SHIELD_ID then
+                RecordESSent(castGUID, target)
+            end
+        end
+        return true, true
+    end
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
-        local unit, _, spellID = ...
+        local unit, castGUID, spellID = ...
         if not issecretvalue(unit) and unit ~= "player" then return true, true end
         if issecretvalue(unit) or issecretvalue(spellID) then return true end
         if unit == "player" then
@@ -413,7 +515,34 @@ function ShamanResto:OnEvent(db, event, ...)
                 state.downpourExpire = 0
                 state.downpourConsumedOverride = true
             elseif spellID == EARTH_SHIELD_ID then
-                state.esPresence = AURA_PRESENT
+                local target = TakeESSentTarget(castGUID)
+                local kind = ClassifyESTarget(target)
+                if kind == "self" then
+                    state.esSelf = AURA_PRESENT
+                    if state.hasElementalOrbit ~= true then
+                        state.esAllyHolder = AA.SafeUnitGUID("player") or AA.HOLDER_UNKNOWN
+                    end
+                elseif kind == "ally" then
+                    state.esAlly = AURA_PRESENT
+                    state.esAllyHolder = AA.ResolveGroupUnitGUIDByName(target) or AA.HOLDER_UNKNOWN
+                else
+                    if state.hasElementalOrbit == false
+                        or state.esAlly == AURA_PRESENT
+                        or state.esPresence == AURA_PRESENT then
+                        state.esAllyHolder = AA.HOLDER_UNKNOWN
+                    end
+                end
+                if state.hasElementalOrbit == true then
+                    if state.esAlly == AURA_PRESENT and state.esSelf == AURA_PRESENT then
+                        state.esPresence = AURA_PRESENT
+                    elseif state.esAlly == AURA_ABSENT or state.esSelf == AURA_ABSENT then
+                        state.esPresence = AURA_ABSENT
+                    end
+                elseif state.hasElementalOrbit == false then
+                    state.esPresence = AURA_PRESENT
+                elseif state.esAlly == AURA_PRESENT and state.esSelf == AURA_PRESENT then
+                    state.esPresence = AURA_PRESENT
+                end
             elseif spellID == WATER_SHIELD_ID then
                 state.wsPresence = AURA_PRESENT
             end

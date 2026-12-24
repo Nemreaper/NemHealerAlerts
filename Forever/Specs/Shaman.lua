@@ -116,10 +116,13 @@ NHA.Forever.NewHealerSpec({
     OnEvent = function(ctx, db, event, ...)
         if event == "UNIT_AURA" then
             local unit = ...
-            if issecretvalue(unit) then return true end
+            if issecretvalue(unit) then return true, true end
             if unit ~= "player" then return true, true end
-            DeferReconcile(ctx, "ws-auras", 0.1)
-            return true
+            if NHA.SafeInCombat() ~= false then return true, true end
+            if not (ctx.mod._deferredWork and ctx.mod._deferredWork["ws-auras"]) then
+                DeferReconcile(ctx, "ws-auras", 0.1)
+            end
+            return true, nil, true
         end
         if event == "GROUP_ROSTER_UPDATE" then
             DeferReconcile(ctx, "ws-roster", 0.2)
@@ -164,7 +167,11 @@ NHA.Forever.NewHealerSpec({
     end,
 
     OnClear = function()
-        ResetWaterShield()
+        if NHA.CooldownTracker.preserveTrackers and ws.presence == AURA_ABSENT then
+            ws.untilAt, ws.armedFor, ws.uncertain = nil, nil, false
+        else
+            ResetWaterShield()
+        end
     end,
 
     Debug = function()

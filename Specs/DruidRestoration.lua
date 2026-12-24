@@ -513,7 +513,7 @@ end
 -- Lifebloom out-of-combat reconciliation
 -- =============================================================
 -- Auras are readable only out of combat. A read corrects the cast clock; UNKNOWN keeps it.
-local LB_AURA_FIELDS     = { "expirationTime", "isFromPlayerOrPlayerPet", "sourceUnit" }
+local LB_AURA_FIELDS     = { "expirationTime", "sourceUnit" }
 local LB_SEED_TOLERANCE  = 0.5
 
 local function SeedLBFromAura(expiry, target)
@@ -546,16 +546,15 @@ local function ClearLBFromAbsence()
     NHA.ScheduleEvaluate()
 end
 
--- Only the first instance is returned, so a foreign one cannot prove ours is absent.
+-- Ownership must come from sourceUnit, never isFromPlayerOrPlayerPet.
 local function OwnLifebloomOn(unit)
     local exists = AA.UnitPresence(unit)
     if exists == nil then return AURA_UNKNOWN end
     if exists == false then return AURA_ABSENT end
-    local result, data = AA.GetAuraBySpellID(unit, LIFEBLOOM_ID, LB_AURA_FIELDS)
+    local result, data = AA.GetAuraBySpellID(unit, LIFEBLOOM_ID, LB_AURA_FIELDS, "HELPFUL|PLAYER")
     if result == AURA_ABSENT then return AURA_ABSENT end
     if result ~= AURA_PRESENT or type(data) ~= "table" then return AURA_UNKNOWN end
-    local own = data.isFromPlayerOrPlayerPet
-    if own == true or (own == nil and data.sourceUnit == "player") then
+    if AA.IsOwnSource(data.sourceUnit) then
         return AURA_PRESENT, data
     end
     return AURA_UNKNOWN
@@ -680,15 +679,16 @@ DruidResto = {
 
 -- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
 local KEEP_ON_CLEAR = { talents = true }
+local KEEP_ON_PRESERVE = { talents = true, ["lb-reminder"] = true, ["lb-expiry"] = true }
 
 -- =============================================================
 -- ClearAllState
 -- =============================================================
 function DruidResto:ClearAllState()
-    NHA.CancelModuleWork(self, KEEP_ON_CLEAR)
-    state.lbOvergrowthArmed  = false
     local preserveReminder = NHA.CooldownTracker.preserveTrackers
         or (NHA.activeModule == self and NHA.db and NHA.db.enabled)
+    NHA.CancelModuleWork(self, preserveReminder and KEEP_ON_PRESERVE or KEEP_ON_CLEAR)
+    state.lbOvergrowthArmed  = false
     state.sotfActive         = false
     state.sotfWasActive      = false
     state.sotfProcPending    = false
@@ -711,7 +711,14 @@ function DruidResto:ClearAllState()
     if preserveReminder then
         -- Death and group visibility gates do not change the age of our last cast.
         ClearSwiftmendSentOverride()
-        ScheduleLBReminder()
+        local work = self._deferredWork
+        local hasReminder = (work and work["lb-reminder"] ~= nil)
+            or LBSecondsUntil(state.lbReminderDeadline) <= 0
+        local hasExpiry = (work and work["lb-expiry"] ~= nil)
+            or LBSecondsUntil(state.lbExpiry) <= 0
+        if not (hasReminder and hasExpiry) then
+            ScheduleLBReminder()
+        end
     else
         ClearSwiftmendOverride()
         ResetLBReminder()
@@ -890,8 +897,10 @@ end
 function DruidResto:OnEvent(db, event, ...)
     if event == "UNIT_AURA" then
         local unit = ...
-        if issecretvalue(unit) or type(unit) ~= "string" then return true end
-        if unit ~= "player" then return true, true end
+        if issecretvalue(unit) or type(unit) ~= "string" or unit ~= "player" then
+            return true, true
+        end
+        if NHA.SafeInCombat() ~= false then return true, true end
         UpdateSOTFForPlayer()
         NHA.ScheduleEvaluate()
         return true

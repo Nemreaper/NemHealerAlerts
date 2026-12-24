@@ -281,15 +281,19 @@ function PriestDisc:OnDeactivate()
     CT:DeactivateSet(cooldownSet)
 end
 
+local function DeferredScheduleEvaluate()
+    NHA.ScheduleEvaluate()
+end
+
 function PriestDisc:OnEvent(db, event, ...)
     if event == "UNIT_AURA" then
         local unit = ...
-        if issecretvalue(unit) then return true end
-        if unit ~= "player" then return true, true end
-        NHA.DeferForModule(self, "texture-settle", 0.1, function()
-            NHA.ScheduleEvaluate()
-        end)
-        return true
+        -- Registered for "player" only; a secret unit token is still player.
+        if not issecretvalue(unit) and unit ~= "player" then return true, true end
+        if not (self._deferredWork and self._deferredWork["texture-settle"]) then
+            NHA.DeferForModule(self, "texture-settle", 0.1, DeferredScheduleEvaluate)
+        end
+        return true, nil, true
     end
     if event == "GROUP_ROSTER_UPDATE" then return true end
 
