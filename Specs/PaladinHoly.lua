@@ -812,6 +812,14 @@ local function ScheduleHSTraceRereads(tag)
     end
 end
 
+local ROSTER_UNITS = { player = true }
+for i = 1, 4 do ROSTER_UNITS["party" .. i] = true end
+for i = 1, 40 do ROSTER_UNITS["raid" .. i] = true end
+
+local function DeferredScheduleEvaluate()
+    NHA.ScheduleEvaluate()
+end
+
 -- =============================================================
 -- OnEvent
 -- =============================================================
@@ -819,16 +827,17 @@ function PaladinHoly:OnEvent(db, event, ...)
     if event == "UNIT_AURA" then
         local unit = ...
         if issecretvalue(unit) then return true end
-        if type(unit) ~= "string"
-            or (unit ~= "player" and not unit:match("^party%d+$") and not unit:match("^raid%d+$")) then
+        if type(unit) ~= "string" or not ROSTER_UNITS[unit] then
             return true, true
         end
-        NHA.DeferForModule(self, "auras", 0.1, function() NHA.ScheduleEvaluate() end)
-        return true
+        if not (self._deferredWork and self._deferredWork.auras) then
+            NHA.DeferForModule(self, "auras", 0.1, DeferredScheduleEvaluate)
+        end
+        return true, nil, true
     end
 
     if event == "GROUP_ROSTER_UPDATE" then
-        NHA.DeferForModule(self, "roster", 0.2, function() NHA.ScheduleEvaluate() end)
+        NHA.DeferForModule(self, "roster", 0.2, DeferredScheduleEvaluate)
         return true
     end
 

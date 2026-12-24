@@ -2,10 +2,11 @@
 ## AllowLoadGameType: camelot
 ## ExcludeLoadGameType: standard, classic
 ## Title: Nem: Healer Alerts
-## Notes: Healer alerts for procs, cooldowns, and missing buffs. Part of the Nem suite.
+## Notes: Healer alerts for procs, cooldowns, and missing buffs. Part of the Nem suite. Type /nha to open options.
+## Category-enUS: Combat
 ## IconTexture: Interface\AddOns\NemHealerAlerts\Media\logo
 ## Author: Nemreaper
-## Version: 12.1.28
+## Version: 12.1.29
 ## SavedVariables: NemHealerAlertsSV, NemDiagnosticsDB
 ## X-License: MIT
 

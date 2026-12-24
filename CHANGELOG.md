@@ -2,6 +2,18 @@
 
 ---
 
+## v12.1.29 — December 23, 2026
+
+### Combat Frame-Rate & Hot-Path Performance
+
+- **Eliminated HUD animation and cooldown-tracker GC hotspots.** Removed per-frame breathing-group table allocations and cached row visibility checks in `OnUpdateBody`, and reused buffers and static field helpers across `CooldownTracker` and spell/aura lookups to cut combat garbage collection.
+- **Coalesced party and raid aura updates for Holy Paladin and Restoration Shaman.** Replaced regex unit matching with O(1) roster unit lookups and debounced burst `UNIT_AURA` events into a single deferred evaluation pass.
+
+### Diagnostics, Addon Metadata & Icon
+
+- **Hardened `NemDiagnostics` log formatting in combat.** Coerced non-string and non-number log arguments cleanly for Lua 5.1 and guarded `canaccessvalue` checks on format strings and `SafeText` output.
+- **Updated addon metadata and V4A icon.** Added the `Combat` category and `/nha` options hint to both Retail and WoW Forever addon metadata, and refreshed `Media/logo.tga` to the approved V4A recolored icon.
+
 ## v12.1.28 — December 22, 2026
 
 ### Combat Frame-Rate & Hot-Path Performance

@@ -364,23 +364,29 @@ function ShamanResto:OnDeactivate()
     NHA.CooldownTracker:DeactivateSet(cooldownSet)
 end
 
+local ROSTER_UNITS = { player = true }
+for i = 1, 4 do ROSTER_UNITS["party" .. i] = true end
+for i = 1, 40 do ROSTER_UNITS["raid" .. i] = true end
+
+local function DeferredShieldRefresh()
+    ReadShieldSnapshots()
+    NHA.ScheduleEvaluate()
+end
+
 function ShamanResto:OnEvent(db, event, ...)
     if event == "UNIT_AURA" then
         local unit = ...
         if issecretvalue(unit) then return true end
-        if type(unit) ~= "string"
-            or (unit ~= "player" and not unit:match("^party%d+$") and not unit:match("^raid%d+$")) then
+        if type(unit) ~= "string" or not ROSTER_UNITS[unit] then
             return true, true
         end
-        ReadShieldSnapshots()
-        NHA.ScheduleEvaluate()
-        return true
+        if not (self._deferredWork and self._deferredWork.auras) then
+            NHA.DeferForModule(self, "auras", 0.1, DeferredShieldRefresh)
+        end
+        return true, nil, true
     end
     if event == "GROUP_ROSTER_UPDATE" then
-        NHA.DeferForModule(self, "shield-roster", 0.2, function()
-            ReadShieldSnapshots()
-            NHA.ScheduleEvaluate()
-        end)
+        NHA.DeferForModule(self, "shield-roster", 0.2, DeferredShieldRefresh)
         return true
     end
     if event == "UNIT_SPELLCAST_SUCCEEDED" then

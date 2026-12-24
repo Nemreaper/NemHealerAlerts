@@ -28,6 +28,10 @@ local function IsAccessible(value)
     return ok and accessible == true
 end
 
+local function IndexField(tbl, key)
+    return tbl[key]
+end
+
 local function ReadPlainBool(fn, ...)
     if type(fn) ~= "function" then return nil end
     local ok, value = pcall(fn, ...)
@@ -179,7 +183,7 @@ local function WildGrowthTraceEvent(phase, event, ...)
     end
 end
 
-local NHA_VERSION = "v12.1.28"
+local NHA_VERSION = "v12.1.29"
 
 -- =============================================================
 -- Error Isolation
@@ -333,7 +337,7 @@ function NHA:ResolveAlertSpellNames(alerts, spellAPI, isSecret, skipRequest)
             if spellAPI and spellAPI.GetSpellInfo then
                 local ok, info = pcall(spellAPI.GetSpellInfo, alert.spellID)
                 if ok and not checkSecret(info) and type(info) == "table" then
-                    local okName, candidate = pcall(function() return info.name end)
+                    local okName, candidate = pcall(IndexField, info, "name")
                     if okName and not checkSecret(candidate) and type(candidate) == "string" and candidate ~= "" then
                         name = candidate
                     end
@@ -1301,18 +1305,27 @@ do
 
     local function Field(info, key)
         if not IsAccessible(info) then return nil end
-        local ok, value = pcall(function() return info[key] end)
+        local ok, value = pcall(IndexField, info, key)
         if ok and IsAccessible(value) then return value end
         return nil
+    end
+
+    local function CallGetTotalDuration(value)
+        return value:GetTotalDuration()
     end
 
     local function Duration(value)
         local number = Number(value)
         if number then return number end
         if not IsAccessible(value) then return nil end
-        local ok, result = pcall(function() return value:GetTotalDuration() end)
+        local ok, result = pcall(CallGetTotalDuration, value)
         if ok then return Number(result) end
         return nil
+    end
+
+    local function TrackerMatchesSpellID(tracker, value)
+        return value and (value == tracker.spellID or value == tracker.cooldownSpellID
+            or value == tracker.fallbackCooldownSpellID or value == tracker.overrideSpellID)
     end
 
     local function StaleDeferredObservation(tracker)
@@ -1383,8 +1396,15 @@ do
         self.wakeAt = earliest
         if not earliest then return end
         local generation = self.wakeGeneration
-        self.wakeRevisions = {}
-        for _, tracker in pairs(set.trackers) do self.wakeRevisions[tracker] = WakeRevision(tracker) end
+        local wakeRevs = self._wakeRevisionsBuf
+        if wakeRevs then
+            wipe(wakeRevs)
+        else
+            wakeRevs = {}
+            self._wakeRevisionsBuf = wakeRevs
+        end
+        self.wakeRevisions = wakeRevs
+        for _, tracker in pairs(set.trackers) do wakeRevs[tracker] = WakeRevision(tracker) end
         C_Timer.After(math_max(0, earliest - now) + 0.01, function()
             if self.activeSet ~= set or self.wakeGeneration ~= generation then return end
             self.wakeAt = nil
@@ -1443,7 +1463,7 @@ do
         if (spellID == 48438 or spellID == 73920) and WildGrowthTraceActive() then
             if ok and IsAccessible(info) then
                 local function TraceField(key)
-                    local fieldOK, value = pcall(function() return info[key] end)
+                    local fieldOK, value = pcall(IndexField, info, key)
                     if not fieldOK then return "<field-error>" end
                     return value
                 end
@@ -1459,7 +1479,7 @@ do
         if enabled == false then return false, 0, nil end
         if enabled ~= true then return nil end
         local start, duration = Number(Field(info, "startTime")), Duration(Field(info, "duration"))
-        local gcdOK, rawGcd = pcall(function() return info.isOnGCD end)
+        local gcdOK, rawGcd = pcall(IndexField, info, "isOnGCD")
         local gcdSecret = not gcdOK or issecretvalue(rawGcd)
         local gcd
         if not gcdSecret and rawGcd ~= nil then
@@ -1594,7 +1614,7 @@ do
         tracker.observedMaxCharges = maximum
         -- A single charge has a separate cooldown/cast path. Never synthesize its cap.
         if maximum == 1 then return false, maximum end
-        local curOK, rawCurrentVal = pcall(function() return info.currentCharges end)
+        local curOK, rawCurrentVal = pcall(IndexField, info, "currentCharges")
         local currentIsSecret = curOK and (issecretvalue(rawCurrentVal)
             or (rawCurrentVal ~= nil and not IsAccessible(rawCurrentVal)))
         local rawCurrent = (curOK and IsAccessible(rawCurrentVal)) and rawCurrentVal or nil
@@ -1633,11 +1653,7 @@ do
         -- metadata. A protected spell ID does not establish that global scope.
         if not issecretvalue(scope[1]) and scope[1] == nil then return true, true end
         local id, base, category, recovery = Number(scope[1]), Number(scope[2]), Number(scope[3]), Number(scope[4])
-        local function Matches(value)
-            return value and (value == tracker.spellID or value == tracker.cooldownSpellID
-                or value == tracker.fallbackCooldownSpellID or value == tracker.overrideSpellID)
-        end
-        if Matches(id) or Matches(base) then return true, true end
+        if TrackerMatchesSpellID(tracker, id) or TrackerMatchesSpellID(tracker, base) then return true, true end
         local allNil = true
         for i = 1, 5 do
             if issecretvalue(scope[i]) or scope[i] ~= nil then allNil = false end
@@ -1698,8 +1714,16 @@ do
             end
         elseif tracker.mode == "spell-ready" or maximum == 1 then
             if self:RefreshCooldown(tracker) then
-                tracker.cooldownObservation = { identity = tracker.cooldownSpellID or tracker.spellID,
-                    ready = tracker.ready, deadline = tracker.readyAt, source = tracker.timingSource }
+                local obs = tracker._cooldownObservationBuf
+                if not obs then
+                    obs = {}
+                    tracker._cooldownObservationBuf = obs
+                end
+                obs.identity = tracker.cooldownSpellID or tracker.spellID
+                obs.ready = tracker.ready
+                obs.deadline = tracker.readyAt
+                obs.source = tracker.timingSource
+                tracker.cooldownObservation = obs
                 return true
             end
             tracker.cooldownObservation = nil
@@ -1791,7 +1815,7 @@ do
 
     local function IsFunc(tbl, name)
         if type(tbl) ~= "table" then return false end
-        local ok, value = pcall(function() return tbl[name] end)
+        local ok, value = pcall(IndexField, tbl, name)
         return ok and type(value) == "function"
     end
 
@@ -2029,7 +2053,7 @@ do
 
     -- Only scalars project; a nested table could carry secret values out of the seam.
     local function ReadField(aura, field)
-        local ok, value = pcall(function() return aura[field] end)
+        local ok, value = pcall(IndexField, aura, field)
         if not ok or issecretvalue(value) then return false end
         local kind = type(value)
         if kind ~= "nil" and kind ~= "boolean" and kind ~= "number" and kind ~= "string" then
@@ -2618,6 +2642,14 @@ NHA.ScheduleEvaluate = ScheduleEvaluate
 -- =============================================================
 -- Display Frame
 -- =============================================================
+local function ResetBreathCache(f)
+    if not f then return end
+    f._breathMask = nil
+    f._breathStyle = nil
+    f._breathPlaying = nil
+    f._breathShown = nil
+end
+
 local function CreateDisplay()
     local db = NHA.db
     local UI = ns.UI
@@ -2683,8 +2715,14 @@ local function CreateDisplay()
                 end
                 return false
             end,
-            Play = function() breathGroup:Play() end,
-            Stop = function() breathGroup:Stop() end,
+            Play = function()
+                ResetBreathCache(f)
+                breathGroup:Play()
+            end,
+            Stop = function()
+                ResetBreathCache(f)
+                breathGroup:Stop()
+            end,
         }
     else
         local ag = f:CreateAnimationGroup()
@@ -2708,6 +2746,9 @@ local function CreateDisplay()
     end
 
     f._activeTiers = { false, false, false, false }
+    ResetBreathCache(f)
+    f:SetScript("OnHide", ResetBreathCache)
+    f:SetScript("OnShow", ResetBreathCache)
     f.alertRows  = {}
 
     NHA.display = f
@@ -3045,6 +3086,9 @@ function NHA._HideRowImmediate(row)
     row._lastTenth = nil
     row._lastColorIdx = nil
     row._lastInlineTenth = nil
+    row._textShown = false
+    row._timerShown = false
+    row._frameMaybeShown = false
 end
 
 local function BuildAlertRows()
@@ -3056,6 +3100,7 @@ local function BuildAlertRows()
     for _, row in ipairs(f.alertRows) do
         NHA._HideRowImmediate(row)
     end
+    ResetBreathCache(f)
     wipe(f.alertRows)
     f.rowPool = f.rowPool or {}
 
@@ -3118,12 +3163,26 @@ local function BuildAlertRows()
         row._lastTenth = nil
         row._lastColorIdx = nil
         row._lastInlineTenth = nil
+        row._textShown = false
+        row._timerShown = false
+        row._frameMaybeShown = false
         row.activeKey     = alert.key .. "Active"
         row.enabledKey    = alert.key .. "Enabled"
         row.timerShownKey = alert.key .. "TimerShown"
         row.expireKey     = alert.key .. "Expire"
         row.timeModKey    = alert.key .. "TimeMod"
         row.timerFS, row.key, row.alert = timerFS, alert.key, alert
+        if not row._dissolveOpts then
+            row._dissolveOpts = {
+                onFinished = function()
+                    if row.textFS then row.textFS:Hide() end
+                    if row.timerFS then row.timerFS:Hide() end
+                    row._textShown = false
+                    row._timerShown = false
+                    row._frameMaybeShown = false
+                end,
+            }
+        end
         f.alertRows[i] = row
     end
 end
@@ -3139,6 +3198,7 @@ local function ApplyFlashStyle()
     if f.breathGroup then
         f.breathGroup:Configure((NHA.db and NHA.db.flashStyle) or "pulse",
             not NHA.db or NHA.db.flash ~= false)
+        ResetBreathCache(f)
         return
     end
     if not f.flashAnims then return end
@@ -3212,6 +3272,7 @@ local function OnUpdateBody(f)
             NHA._HideRowImmediate(row)
         end
         if f.flashGroup then f.flashGroup:Stop() end
+        ResetBreathCache(f)
         f:SetAlpha(1)
         f:SetScript("OnUpdate", nil)
         f._onUpdateArmed = false
@@ -3222,7 +3283,10 @@ local function OnUpdateBody(f)
     local anyActive = false
     local now = GetTime()
     local activeTiers = f._activeTiers
-    if activeTiers then
+    if not activeTiers then
+        activeTiers = { false, false, false, false }
+        f._activeTiers = activeTiers
+    else
         activeTiers[1], activeTiers[2], activeTiers[3], activeTiers[4] = false, false, false, false
     end
 
@@ -3230,8 +3294,13 @@ local function OnUpdateBody(f)
     -- Ranking here would be state discovery on a per-frame script, which is forbidden.
     local single = coreState.singleActive
     local winner = coreState.displayKey
+    local rows = f.alertRows
+    local uiRise = UI and UI.RiseFrame
+    local uiDissolve = UI and UI.DissolveFrame
+    local uiIsDissolving = UI and UI.IsFrameDissolving
 
-    for _, row in ipairs(f.alertRows) do
+    for idx = 1, #rows do
+        local row        = rows[idx]
         local key        = row.key
         local activeKey  = row.activeKey or (key .. "Active")
         local isActive   = mstate[activeKey]
@@ -3254,7 +3323,20 @@ local function OnUpdateBody(f)
 
         if isShown then
             anyActive = true
-            if activeTiers then activeTiers[row.tier or VOICE_PRIO_NORMAL] = true end
+            local tier = row.tier or VOICE_PRIO_NORMAL
+            if tier == 1 or tier == 2 or tier == 3 or tier == 4 then
+                activeTiers[tier] = true
+            elseif tier == "LOW" then
+                activeTiers[1] = true
+            elseif tier == "NORMAL" or tier == "NORM" then
+                activeTiers[2] = true
+            elseif tier == "HIGH" then
+                activeTiers[3] = true
+            elseif tier == "CRITICAL" or tier == "CRIT" then
+                activeTiers[4] = true
+            else
+                activeTiers[VOICE_PRIO_NORMAL] = true
+            end
             local baseText = row.baseText or ""
             local hasInlineTimer = false
             if row.alert and row.alert.inlineTimerField and not row.timerFS and not coreState.testMode then
@@ -3280,31 +3362,60 @@ local function OnUpdateBody(f)
                     row._lastRenderedText = baseText
                 end
             end
-            row.textFS:Show()
+            if not row._textShown then
+                row.textFS:Show()
+                row._textShown = true
+            end
             if row.frame then
-                if UI and UI.RiseFrame then
-                    if not row.frame:IsShown() or (UI.IsFrameDissolving and UI.IsFrameDissolving(row.frame)) then
-                        UI.RiseFrame(row.frame)
+                row._frameMaybeShown = true
+                if uiRise then
+                    if not row.frame:IsShown() or (uiIsDissolving and uiIsDissolving(row.frame)) then
+                        uiRise(row.frame)
                     end
-                else
+                elseif not row.frame:IsShown() then
                     row.frame:Show()
                 end
             end
         else
-            if row.frame and UI and UI.DissolveFrame then
-                if row.frame:IsShown() and not UI.IsFrameDissolving(row.frame) then
-                    UI.DissolveFrame(row.frame, {
-                        onFinished = function()
-                            if row.textFS then row.textFS:Hide() end
-                            if row.timerFS then row.timerFS:Hide() end
-                        end,
-                    })
-                elseif not row.frame:IsShown() then
+            if row.frame and uiDissolve then
+                if row._frameMaybeShown then
+                    if row.frame:IsShown() then
+                        if not uiIsDissolving(row.frame) then
+                            local dissolveOpts = row._dissolveOpts
+                            if not dissolveOpts then
+                                dissolveOpts = {
+                                    onFinished = function()
+                                        if row.textFS then row.textFS:Hide() end
+                                        if row.timerFS then row.timerFS:Hide() end
+                                        row._textShown = false
+                                        row._timerShown = false
+                                        row._frameMaybeShown = false
+                                    end,
+                                }
+                                row._dissolveOpts = dissolveOpts
+                            end
+                            uiDissolve(row.frame, dissolveOpts)
+                        end
+                    else
+                        row._frameMaybeShown = false
+                        if row._textShown then
+                            row.textFS:Hide()
+                            row._textShown = false
+                        end
+                    end
+                elseif row._textShown then
                     row.textFS:Hide()
+                    row._textShown = false
                 end
             else
-                if row.frame then row.frame:Hide() end
-                row.textFS:Hide()
+                if row.frame and row._frameMaybeShown then
+                    row.frame:Hide()
+                    row._frameMaybeShown = false
+                end
+                if row._textShown then
+                    row.textFS:Hide()
+                    row._textShown = false
+                end
             end
         end
 
@@ -3337,13 +3448,18 @@ local function OnUpdateBody(f)
                         row.timerFS:SetTextColor(t[2], t[3], t[4])
                         row._lastColorIdx = colorIdx
                     end
-                    row.timerFS:Show()
-                else
+                    if not row._timerShown then
+                        row.timerFS:Show()
+                        row._timerShown = true
+                    end
+                elseif row._timerShown ~= false then
                     row.timerFS:Hide()
+                    row._timerShown = false
                 end
-            elseif not coreState.testMode then
-                if not (row.frame and UI and UI.IsFrameDissolving and UI.IsFrameDissolving(row.frame)) then
+            elseif not coreState.testMode and row._timerShown ~= false then
+                if not (row.frame and uiIsDissolving and uiIsDissolving(row.frame)) then
                     row.timerFS:Hide()
+                    row._timerShown = false
                 end
             end
         end
@@ -3351,14 +3467,39 @@ local function OnUpdateBody(f)
 
     if anyActive and db.flash then
         if f.breathGroup then
-            f.breathGroup:SyncActiveTiers(activeTiers)
-            f.breathGroup:Play()
+            local tierMask = (activeTiers[1] and 1 or 0)
+                           + (activeTiers[2] and 2 or 0)
+                           + (activeTiers[3] and 4 or 0)
+                           + (activeTiers[4] and 8 or 0)
+            local breathStyle = db.flashStyle or "pulse"
+            local displayShown = f.IsShown and (f:IsShown() and true or false) or false
+            if f._breathPlaying ~= true
+                or f._breathMask ~= tierMask
+                or f._breathStyle ~= breathStyle
+                or f._breathShown ~= displayShown then
+                if f.breathGroup.Configure
+                    and (not f.breathGroup.GetFlashStyle or f.breathGroup:GetFlashStyle() ~= breathStyle) then
+                    f.breathGroup:Configure(breathStyle, true)
+                end
+                f.breathGroup:SyncActiveTiers(activeTiers)
+                f.breathGroup:Play()
+                f._breathMask = tierMask
+                f._breathStyle = breathStyle
+                f._breathPlaying = true
+                f._breathShown = displayShown
+            end
         elseif not f.flashGroup:IsPlaying() then
             f.flashGroup:Play()
         end
     else
         if f.breathGroup then
-            f.breathGroup:Stop()
+            if f._breathPlaying ~= false then
+                f.breathGroup:Stop()
+                f._breathMask = 0
+                f._breathStyle = nil
+                f._breathPlaying = false
+                f._breathShown = f.IsShown and (f:IsShown() and true or false) or false
+            end
         elseif f.flashGroup:IsPlaying() then
             f.flashGroup:Stop()
         end
@@ -3403,6 +3544,7 @@ local function HideUnprovenAlerts()
         for _, row in ipairs(NHA.display.alertRows) do
             NHA._HideRowImmediate(row)
         end
+        ResetBreathCache(NHA.display)
     end
 end
 
@@ -3430,6 +3572,7 @@ function NHA._evaluateBody()
             for _, row in ipairs(NHA.display.alertRows) do
                 NHA._HideRowImmediate(row)
             end
+            ResetBreathCache(NHA.display)
         end
         return
     end
@@ -3469,10 +3612,12 @@ function NHA._evaluateBody()
                         row._lastTenth = nil
                         row._lastColorIdx = nil
                         row.timerFS:Show()
+                        row._timerShown = true
                     else
                         row._lastTenth = nil
                         row._lastColorIdx = nil
                         row.timerFS:Hide()
+                        row._timerShown = false
                     end
                 end
             end
@@ -3506,6 +3651,7 @@ function NHA._evaluateBody()
             for _, row in ipairs(NHA.display.alertRows) do
                 NHA._HideRowImmediate(row)
             end
+            ResetBreathCache(NHA.display)
         end
         return
     end
@@ -3660,6 +3806,7 @@ local function DeactivateCurrentModule()
         end
         f:SetScript("OnUpdate", nil)
         if f.flashGroup then f.flashGroup:Stop() end
+        ResetBreathCache(f)
         f._onUpdateArmed = false
         f:SetAlpha(1)
     end
@@ -4048,6 +4195,7 @@ function NHA:ToggleTest()
             end
             f:SetAlpha(1)
             if f.flashGroup:IsPlaying() then f.flashGroup:Stop() end
+            ResetBreathCache(f)
         end
     end
     if NHA.testBtn then
@@ -4678,6 +4826,7 @@ function NHA:BuildOptionsPanel()
                 local f = NHA.display
                 if f then
                     if f.flashGroup and f.flashGroup:IsPlaying() then f.flashGroup:Stop() end
+                    ResetBreathCache(f)
                     f:SetAlpha(1)
                 end
             else
@@ -5994,6 +6143,7 @@ local function HandleEvent(self, event, ...)
                     end
                     f:SetAlpha(1)
                     if f.flashGroup:IsPlaying() then f.flashGroup:Stop() end
+                    ResetBreathCache(f)
                 end
             end
             if self.RefreshOptionsPanel then self:RefreshOptionsPanel() end
@@ -6078,8 +6228,8 @@ local function HandleEvent(self, event, ...)
     end
 
     if mod.OnEvent then
-        local _, ignored = mod:OnEvent(db, event, ...)
-        return ignored
+        local _, ignored, deferred = mod:OnEvent(db, event, ...)
+        return ignored or deferred
     end
 end
 
@@ -6146,7 +6296,9 @@ NHA:SetScript("OnEvent", function(self, event, ...)
     local ok, result = pcall(HandleEvent, self, event, ...)
     -- Commit the source-qualified projection in this dispatch, before an already
     -- queued audio/owner callback can consume the previous Active/Evidence revision.
-    -- Deferred spec settling still has its own observation-revision guard.
+    -- Spec modules that explicitly coalesce/defer an event (e.g. 0.1s raid UNIT_AURA)
+    -- return truthy via HandleEvent so Evaluate() runs on the coalesced callback
+    -- under its own observation-revision guard.
     if ok and not result and self.activeModule and self.db and event ~= "ADDON_LOADED" and event ~= "PLAYER_LOGIN" then
         Evaluate()
     end
