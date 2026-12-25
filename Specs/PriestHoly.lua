@@ -40,12 +40,8 @@ local state = {
 }
 
 local function CheckBenedictionOverride()
-    if not (C_Spell and C_Spell.GetOverrideSpell) then return nil end
-    local ok, override = pcall(C_Spell.GetOverrideSpell, FLASH_HEAL_ID)
-    if not ok or issecretvalue(override) or type(override) ~= "number"
-        or override <= 0 or override % 1 ~= 0 then
-        return nil
-    end
+    local override = NHA.ReadSpellOverride(FLASH_HEAL_ID)
+    if override == nil then return nil end
     if override ~= BENEDICTION_CAST_ID then
         state.benedictionConsumedOverride = false
         return false
@@ -117,26 +113,7 @@ local ALERTS = {
 -- =============================================================
 -- Saved-Variable Defaults
 -- =============================================================
-local DEFAULTS = {
-    pomEnabled            = true,
-    pomSoundEnabled       = true,
-    pomSoundName          = "Priest: Prayer of Mending",
-    serenityEnabled       = true,
-    serenitySoundEnabled  = true,
-    serenitySoundName     = "Priest: Serenity",
-    sanctifyEnabled       = true,
-    sanctifySoundEnabled  = true,
-    sanctifySoundName     = "Priest: Sanctify",
-    benedictionEnabled      = true,
-    benedictionSoundEnabled = true,
-    benedictionSoundName    = "Priest: Benediction",
-    alertColors           = {
-        pom         = { r = 1.000, g = 0.961, b = 0.000 },  -- #FFF500
-        serenity    = { r = 0.000, g = 1.000, b = 0.878 },  -- #00FFE0
-        sanctify    = { r = 1.000, g = 0.600, b = 0.000 },  -- #FF9900
-        benediction = { r = 1.000, g = 0.851, b = 0.353 },  -- #FFD95A
-    },
-}
+local DEFAULTS = NHA.DeriveAlertDefaults(ALERTS)
 
 local PriestHoly = {
     class = "PRIEST", specIndex = 2, specID = 257, specName = "Holy",
@@ -172,21 +149,19 @@ function PriestHoly:Evaluate(db)
     Perf.Begin(state)
     for _, alert in ipairs(ALERTS) do
         local key = alert.key
-        local ready = false
-        if db[key .. "Enabled"] then
-            if key == "sanctify" then
-                if state.hasUltimateSerenity == true or state.hasSanctify == false then
-                    ready = false
-                elseif state.hasUltimateSerenity == false and state.hasSanctify == true then
-                    ready = CT:IsReady(cooldowns[key])
-                else
-                    ready = nil
-                end
-            elseif key == "benediction" then
-                ready = CheckBenedictionOverride()
-            else
-                ready = CT:IsReady(cooldowns[key])
+        local ready
+        if key == "sanctify" then
+            local available
+            if state.hasUltimateSerenity == true or state.hasSanctify == false then
+                available = false
+            elseif state.hasUltimateSerenity == false and state.hasSanctify == true then
+                available = true
             end
+            ready = NHA.EvalCooldown(db, key, cooldowns[key], available)
+        elseif key == "benediction" then
+            ready = db[key .. "Enabled"] and CheckBenedictionOverride() or false
+        else
+            ready = NHA.EvalCooldown(db, key, cooldowns[key], true)
         end
         AH.UpdateReady(state, key, ready)
         Perf.Mark(state, key)
@@ -247,7 +222,7 @@ function PriestHoly:OnEvent(db, event, ...)
         or event == "SPELLS_CHANGED" then
         RefreshTalents()
         CT:SeedSet(cooldownSet)
-        NHA.DeferForModule(self, "talents", 0.5, function()
+        NHA.DeferTalentRefresh(self, function()
             RefreshTalents()
             CT:SeedSet(cooldownSet)
             NHA.ScheduleEvaluate()

@@ -2,7 +2,7 @@ local NHA = _G.NemHealerAlerts
 if not NHA then return end
 
 local ipairs              = ipairs
-local GetTime             = GetTime
+local function GetTime() return NHA.GetTime() end
 local C_Spell             = C_Spell
 local wipe                = wipe
 local issecretvalue       = NHA.issecretvalue
@@ -42,16 +42,7 @@ local REVERSION_BASE_CD        = 9
 -- =============================================================
 -- Taint-Safe Helpers
 -- =============================================================
-local function _toNumber(val)
-    return val + 0
-end
-local function SafeNum(val, fallback)
-    if val == nil then return fallback end
-    if issecretvalue and issecretvalue(val) then return fallback end
-    local ok, result = pcall(_toNumber, val)
-    if ok then return result end
-    return fallback
-end
+local ReadOverrideID = NHA.ReadSpellOverride
 
 -- =============================================================
 -- State
@@ -118,16 +109,13 @@ state.cooldowns = cooldowns
 local function ResolveTemporalSpell()
     state.taDirty = false
     local baseResolved = false
-    if C_Spell and C_Spell.GetOverrideSpell then
-        local ok, override = pcall(C_Spell.GetOverrideSpell, TEMPORAL_ANOMALY_ID)
-        local id = ok and SafeNum(override, nil) or nil
-        if id and id > 0 then
-            if id ~= TEMPORAL_ANOMALY_ID then
-                state.taSpellID, state.taKnown = id, true
-                return
-            end
-            baseResolved = true
+    local id = ReadOverrideID(TEMPORAL_ANOMALY_ID)
+    if id then
+        if id ~= TEMPORAL_ANOMALY_ID then
+            state.taSpellID, state.taKnown = id, true
+            return
         end
+        baseResolved = true
     end
     if NHA.IsKnownSpell(TEMPORAL_BARRIER_ID) == true then
         state.taSpellID, state.taKnown = TEMPORAL_BARRIER_ID, true
@@ -145,22 +133,10 @@ local function ResolveMerithraOverride()
     state.merithraDirty = false
     state.merithraKnown = false
     state.merithraOverrideActive = nil
-    if not (C_Spell and C_Spell.GetOverrideSpell) then return end
-    local ok, override = pcall(C_Spell.GetOverrideSpell, REVERSION_ID)
-    if not ok then return end
-    local id = SafeNum(override, nil)
-    if not id or id <= 0 then return end
+    local id = ReadOverrideID(REVERSION_ID)
+    if not id then return end
     state.merithraOverrideActive = id == MERITHRAS_BLESSING_ID
     state.merithraKnown    = true
-end
-
-local function ReadOverrideID(baseID)
-    if not (C_Spell and C_Spell.GetOverrideSpell) then return nil end
-    local ok, override = pcall(C_Spell.GetOverrideSpell, baseID)
-    if not ok then return nil end
-    local id = SafeNum(override, nil)
-    if not id or id <= 0 or id % 1 ~= 0 then return nil end
-    return id
 end
 
 local function SyncEmpowerOverride(tracker, baseID)
@@ -223,7 +199,7 @@ end
 
 -- Paired talent events replace one deferred refresh, canceled on deactivation.
 local function ScheduleTalentRefresh()
-    NHA.DeferForModule(EvokerPres, "talents", 0.5, function()
+    NHA.DeferTalentRefresh(EvokerPres, function()
         RefreshTalentState()
         SeedCooldowns()
         NHA.ScheduleEvaluate()
@@ -374,48 +350,10 @@ local ALERTS = {
 -- =============================================================
 -- Defaults
 -- =============================================================
-local DEFAULTS = {
-    dbEnabled            = true,
-    dbSoundEnabled       = true,
-    dbSoundName          = "Evoker: Dream Breath",
-    revcapEnabled        = true,
-    revcapSoundEnabled   = true,
-    revcapSoundName      = "Evoker: Reversion",
-    merithraEnabled      = true,
-    merithraSoundEnabled = true,
-    merithraSoundName    = "Evoker: Merithra's Blessing",
-    taEnabled            = true,
-    taSoundEnabled       = true,
-    taSoundName          = "Evoker: Temporal Anomaly",
-    tbEnabled            = true,
-    tbSoundEnabled       = true,
-    tbSoundName          = "Evoker: Temporal Barrier",
-    veEnabled            = false,
-    veSoundEnabled       = true,
-    veSoundName          = "Evoker: Verdant Embrace",
-    fbEnabled            = true,
+local DEFAULTS = NHA.DeriveAlertDefaults(ALERTS, {
+    veEnabled             = false,
     fbAllowNonFlameshaper = false,
-    fbSoundEnabled       = true,
-    fbSoundName          = "Evoker: Fire Breath",
-    essenceEnabled       = true,
-    essenceSoundEnabled  = true,
-    essenceSoundName     = "Evoker: Spend Essence",
-    stasisEnabled        = true,
-    stasisSoundEnabled   = true,
-    stasisSoundName      = "Evoker: Stasis",
-    stasisTimerShown     = true,
-    alertColors           = {
-        db       = { r = 0.486, g = 1.000, b = 0.831 },  -- #7CFFD4
-        fb       = { r = 1.000, g = 0.475, b = 0.259 },  -- #FF7942
-        ta       = { r = 1.000, g = 0.816, b = 0.000 },  -- #FFD000
-        tb       = { r = 1.000, g = 0.816, b = 0.000 },  -- #FFD000
-        ve       = { r = 0.373, g = 0.796, b = 1.000 },  -- #5FCBFF
-        merithra = { r = 0.400, g = 0.898, b = 0.400 },  -- #66E566
-        revcap   = { r = 0.000, g = 0.831, b = 0.671 },  -- #00D4AB
-        essence  = { r = 1.000, g = 0.439, b = 0.439 },  -- #FF7070
-        stasis   = { r = 0.251, g = 0.878, b = 0.816 },  -- #40E0D0
-    },
-}
+})
 
 -- =============================================================
 -- Module Table

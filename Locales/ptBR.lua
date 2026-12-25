@@ -7,6 +7,8 @@ L:RegisterLocale("ptBR", {
     ["Combat Only"] = "Apenas em combate",
     ["Enable Voice Alerts"] = "Ativar avisos de voz",
     ["Mute Already-Ready Spells on Pull"] = "Silenciar feitiços já prontos ao iniciar combate",
+    ["Disable in Town / Rest Areas"] = "Desativar em cidades / áreas de descanso",
+    ["Mute Voice in Solo World"] = "Silenciar voz no mundo solo",
     ["Enable Fire Breath Outside Flameshaper"] = "Ativar Sopro de Fogo fora de Moldachamas",
     ["Stasis Release"] = "Liberar Estase",
     ["* RELEASE STASIS *"] = "* LIBERAR ESTASE *",

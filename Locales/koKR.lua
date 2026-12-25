@@ -7,6 +7,8 @@ L:RegisterLocale("koKR", {
     ["Combat Only"] = "전투 중에만 표시",
     ["Enable Voice Alerts"] = "음성 알림 사용",
     ["Mute Already-Ready Spells on Pull"] = "전투 시작 시 이미 준비된 주문 음소거",
+    ["Disable in Town / Rest Areas"] = "마을 / 휴식 지역에서 비활성화",
+    ["Mute Voice in Solo World"] = "솔로 필드에서 음성 음소거",
     ["Enable Fire Breath Outside Flameshaper"] = "불꽃형성자 외에서 불의 숨결 활성화",
     ["Stasis Release"] = "정지 해제",
     ["* RELEASE STASIS *"] = "* 정지 해제 *",

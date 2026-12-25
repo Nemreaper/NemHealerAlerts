@@ -7,6 +7,8 @@ L:RegisterLocale("zhTW", {
     ["Combat Only"] = "僅限戰鬥中",
     ["Enable Voice Alerts"] = "啟用語音提醒",
     ["Mute Already-Ready Spells on Pull"] = "開怪時靜音已就緒法術",
+    ["Disable in Town / Rest Areas"] = "在主城 / 休息區停用",
+    ["Mute Voice in Solo World"] = "單人野外靜音語音",
     ["Enable Fire Breath Outside Flameshaper"] = "非塑焰者專精啟用火焰吐息",
     ["Stasis Release"] = "釋放靜滯",
     ["* RELEASE STASIS *"] = "* 釋放靜滯 *",

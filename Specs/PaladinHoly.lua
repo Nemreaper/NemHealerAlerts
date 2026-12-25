@@ -3,7 +3,7 @@ if not NHA then return end
 
 local ipairs              = ipairs
 local string_format       = string.format
-local GetTime              = GetTime
+local function GetTime() return NHA.GetTime() end
 local C_Spell              = C_Spell
 local GetHaste             = GetHaste
 local issecretvalue        = NHA.issecretvalue
@@ -57,22 +57,7 @@ local SeedCooldowns
 -- =============================================================
 -- Seam A — issecretvalue-guarded number reads
 -- =============================================================
--- The old local SafeNum used pcall only; a secret value can pass through
--- pcall arithmetic in implementation-defined ways. Check issecretvalue
--- BEFORE attempting to read as a number, matching the core AlertHelpers.
--- SafeNum (NemHealerAlerts.lua:439-445). Every number read in this file
--- routes through this.
-local function _toNumber(val)
-    return val + 0
-end
-
-local function SafeNum(val, fallback)
-    if issecretvalue(val) then return fallback end
-    if val == nil then return fallback end
-    local ok, result = pcall(_toNumber, val)
-    if ok then return result end
-    return fallback
-end
+local SafeNum = NHA.SafeNum
 
 -- Cooldown duration fields are polymorphic in 12.0.x: number,
 -- DurationObject, or nil. The live API ledger's verified unwrap order is
@@ -96,108 +81,26 @@ local function ReadDuration(raw, fallback)
 end
 
 -- =============================================================
--- Seam B — tri-state aura scan (PRESENT / ABSENT / UNKNOWN)
+-- Seam B & D — shared group-aura ledger for Beacons
 -- =============================================================
 -- Missing-buff alerts need a group-wide proven ABSENT; UNKNOWN holds the prior state.
+-- May drive the missing-beacon alert: AGENTS.md seed-rule exception, David 2026-08-16.
 local AA           = NHA.AuraAccess
 local AURA_PRESENT = AA.PRESENT
 local AURA_ABSENT  = AA.ABSENT
 local AURA_UNKNOWN = AA.UNKNOWN
 
-local AURA_FIELDS       = { "expirationTime" }
 local AURA_FIELDS_OWNED = { "expirationTime", "sourceUnit" }
 
--- Ownership must come from sourceUnit, never isFromPlayerOrPlayerPet.
-local function OwnershipState(data)
-    if type(data) ~= "table" then return AURA_UNKNOWN end
-    return AA.IsOwnSource(data.sourceUnit) and AURA_PRESENT or AURA_UNKNOWN
-end
-
-local function FindAuraOnUnit(unit, spellId, checkSource)
-    local exists = AA.UnitPresence(unit)
-    if exists == nil then return AURA_UNKNOWN, nil end
-    if exists == false then return AURA_ABSENT, nil end
-
-    local result, data = AA.GetAuraBySpellID(unit, spellId,
-        checkSource and AURA_FIELDS_OWNED or AURA_FIELDS,
-        checkSource and "HELPFUL|PLAYER" or nil)
-    if result ~= AURA_PRESENT then return result, nil end
-    if not checkSource then return AURA_PRESENT, data end
-
-    local owned = OwnershipState(data)
-    if owned == AURA_PRESENT then return AURA_PRESENT, data end
-    return owned, nil
-end
-
--- Aggregates across the group: PRESENT (with holder GUID) if any unit is PRESENT;
--- else UNKNOWN if any unit is UNKNOWN; else ABSENT. Skips out-of-range/offline
--- non-holder units with readable UnitIsVisible == false and readable GUID while
--- keeping unreadable visibility/GUIDs and the last known holder fail-closed.
-local function AnyMemberHasAura(spellId, alternateSpellId, holderGUID)
-    local units = NHA:GetGroupUnits()
-    if not units then return AURA_UNKNOWN, nil end
-    local seen = {}
-    local sawUnknown = false
-    for _, unit in ipairs(units) do
-        local guid     = AA.SafeUnitGUID(unit)
-        local canDedup = guid ~= nil
-        if not canDedup or not seen[guid] then
-            local exists = AA.UnitPresence(unit)
-            if exists == nil then
-                sawUnknown = true
-            elseif exists == true then
-                local disposition = AA.UnitScanDisposition(unit, guid, holderGUID)
-                if disposition == "scan" then
-                    local aState = FindAuraOnUnit(unit, spellId, true)
-                    if aState == AURA_PRESENT then
-                        return AURA_PRESENT, guid
-                    elseif aState == AURA_UNKNOWN then
-                        sawUnknown = true
-                    end
-                    if alternateSpellId then
-                        local alternateState = FindAuraOnUnit(unit, alternateSpellId, true)
-                        if alternateState == AURA_PRESENT then
-                            return AURA_PRESENT, guid
-                        elseif alternateState == AURA_UNKNOWN then
-                            sawUnknown = true
-                        end
-                    end
-                elseif disposition == "unknown" then
-                    sawUnknown = true
-                end
-            end
-            if canDedup then seen[guid] = true end
-        end
-    end
-    return (sawUnknown and AURA_UNKNOWN or AURA_ABSENT), nil
-end
-
--- =============================================================
--- Seam D — restriction-boundary beacon snapshot
--- =============================================================
--- May drive the missing-beacon alert: AGENTS.md seed-rule exception, David 2026-08-16.
-local function ApplyBeaconResult(key, result, holderGUID)
-    if result == AURA_PRESENT then
-        state.beaconSnapshot[key] = AURA_PRESENT
-        state.beaconHolder[key] = holderGUID or AA.HOLDER_UNKNOWN
-    elseif result == AURA_ABSENT then
-        state.beaconSnapshot[key] = AURA_ABSENT
-        state.beaconHolder[key] = nil
-    end
-end
-
-local function RecordBeacon(key, spellId, alternateSpellId)
-    local result, holderGUID = AnyMemberHasAura(spellId, alternateSpellId, state.beaconHolder[key])
-    ApplyBeaconResult(key, result, holderGUID)
-end
+local beaconLedgers
 
 local function SnapshotBeacons(db)
     if not db then return end
     if db.bolEnabled and not state.virtueTalented then
-        RecordBeacon("bol", BEACON_OF_LIGHT_ID)
+        beaconLedgers.bol:Reconcile(true)
     end
     if db.faithEnabled and state.faithTalented then
-        RecordBeacon("faith", BEACON_OF_FAITH_ID)
+        beaconLedgers.faith:Reconcile(true)
     end
 end
 
@@ -209,71 +112,32 @@ local function ReconcileBeacons(db)
 end
 
 -- Live reads update the snapshot rather than wiping it so combat entry never loses truth.
-local function BeaconPresence(key, spellId, alternateSpellId)
-    if not AA.AllRestrictionsInactive() then
-        return state.beaconSnapshot[key] or AURA_UNKNOWN
-    end
-    local live, holderGUID = AnyMemberHasAura(spellId, alternateSpellId, state.beaconHolder[key])
-    if live ~= AURA_UNKNOWN then
-        ApplyBeaconResult(key, live, holderGUID)
-        return live
-    end
-    return state.beaconSnapshot[key] or AURA_UNKNOWN
+local function BeaconPresence(key)
+    local ledger = beaconLedgers[key]
+    if not ledger then return AURA_UNKNOWN end
+    return ledger:QueryPresence()
 end
 
 local function ClearBeaconSent()
-    state.beaconSentGUID = nil
-    state.beaconSentSpellID = nil
-    state.beaconSentTarget = nil
+    beaconLedgers.bol:ClearSent()
+    beaconLedgers.faith:ClearSent()
 end
 
 local function RecordBeaconSent(spellID, castGUID, target)
     ClearBeaconSent()
-    if issecretvalue(castGUID) or type(castGUID) ~= "string" then return end
-    state.beaconSentGUID = castGUID
-    state.beaconSentSpellID = spellID
-    if not issecretvalue(target) and type(target) == "string" and target ~= "" then
-        state.beaconSentTarget = target
-    end
-end
-
-local function TakeBeaconSentTarget(spellID, castGUID)
-    local target
-    if not issecretvalue(castGUID) and type(castGUID) == "string"
-        and castGUID == state.beaconSentGUID
-        and spellID == state.beaconSentSpellID then
-        target = state.beaconSentTarget
-    end
-    ClearBeaconSent()
-    return target
+    local ledger = (spellID == BEACON_OF_LIGHT_ID) and beaconLedgers.bol or beaconLedgers.faith
+    ledger:RecordSent(castGUID, target, spellID)
 end
 
 -- Own cast is the only beacon evidence 12.1 leaves once combat starts.
--- Resolve the cast target GUID when readable; otherwise store AA.HOLDER_UNKNOWN so an
--- out-of-range OOC scan fails closed instead of declaring a false ABSENT.
-local function RecordBeaconCast(key, target)
-    state.beaconSnapshot[key] = AURA_PRESENT
-    state.beaconHolder[key] = AA.ResolveGroupUnitGUIDByName(target) or AA.HOLDER_UNKNOWN
+local function RecordBeaconCast(key, spellID, castGUID)
+    local ledger = beaconLedgers[key]
+    if ledger then ledger:RecordCast(castGUID, spellID) end
 end
 
--- Retire PRESENT when the last known holder leaves the group; fail closed to UNKNOWN
--- when roster GUIDs are unreadable rather than asserting PRESENT or ABSENT.
 local function RetireMissingBeaconHolders()
-    for key, holderGUID in pairs(state.beaconHolder) do
-        if holderGUID ~= nil and holderGUID ~= AA.HOLDER_UNKNOWN then
-            local inGroup = AA.IsGUIDInGroup(holderGUID)
-            if inGroup == false then
-                state.beaconHolder[key] = nil
-                if state.beaconSnapshot[key] == AURA_PRESENT then
-                    state.beaconSnapshot[key] = nil
-                end
-            elseif inGroup == nil then
-                if state.beaconSnapshot[key] == AURA_PRESENT then
-                    state.beaconSnapshot[key] = nil
-                end
-            end
-        end
-    end
+    beaconLedgers.bol:OnRosterUpdate()
+    beaconLedgers.faith:OnRosterUpdate()
 end
 
 -- SPELL_UPDATE_COOLDOWN fires after the engine commits the real cooldown.
@@ -309,7 +173,7 @@ local function RefreshTalentFlags()
 end
 
 local function ScheduleTalentRefresh(mod)
-    NHA.DeferForModule(mod, "talents", 0.5, function()
+    NHA.DeferTalentRefresh(mod, function()
         RefreshTalentFlags()
         SeedCooldowns()
         ReconcileBeacons()
@@ -381,6 +245,25 @@ local PALADIN_COOLDOWNS = {
 cooldownSet = NHA.CooldownTracker:CreateSet(PALADIN_COOLDOWNS)
 cooldowns = cooldownSet.trackers
 state.cooldowns = cooldowns
+
+beaconLedgers = {
+    bol = NHA.GroupAuraLedger:New(nil, {
+        spellID = BEACON_OF_LIGHT_ID,
+        fields = AURA_FIELDS_OWNED,
+        presenceTable = state.beaconSnapshot,
+        presenceKey = "bol",
+        holderTable = state.beaconHolder,
+        holderKey = "bol",
+    }),
+    faith = NHA.GroupAuraLedger:New(nil, {
+        spellID = BEACON_OF_FAITH_ID,
+        fields = AURA_FIELDS_OWNED,
+        presenceTable = state.beaconSnapshot,
+        presenceKey = "faith",
+        holderTable = state.beaconHolder,
+        holderKey = "faith",
+    }),
+}
 
 SeedCooldowns = function()
     NHA.CooldownTracker:SeedSet(cooldownSet)
@@ -529,49 +412,9 @@ local ALERTS = {
 -- =============================================================
 -- Saved-Variable Defaults
 -- =============================================================
-local DEFAULTS = {
-    bolEnabled         = true,
-    bolSoundEnabled    = true,
-    bolSoundName       = "Paladin: Beacon of Light",
-    faithEnabled       = true,
-    faithSoundEnabled  = true,
-    faithSoundName     = "Paladin: Beacon of Faith",
-    virtueEnabled      = false,
-    virtueSoundEnabled = true,
-    virtueSoundName    = "Paladin: Beacon of Virtue",
-    hsEnabled          = true,
-    hsSoundEnabled     = true,
-    hsSoundName        = "Paladin: Holy Shock",
-    judgmentEnabled    = true,
-    judgmentSoundEnabled = true,
-    judgmentSoundName  = "Paladin: Judgment",
-    hpEnabled          = true,
-    hpSoundEnabled     = true,
-    hpSoundName        = "Paladin: Spend Holy Power",
-
-    prismEnabled       = true,
-    prismSoundEnabled  = true,
-    prismSoundName     = "Paladin: Holy Prism",
-
-    tollEnabled            = true,
-    tollSoundEnabled       = true,
-    tollSoundName          = "Paladin: Divine Toll",
-    armamentsEnabled       = true,
-    armamentsSoundEnabled  = true,
-    armamentsSoundName     = "Paladin: Holy Armaments",
-
-    alertColors = {
-        bol       = { r = 1.000, g = 0.420, b = 0.722 },  -- #FF6BB8
-        faith     = { r = 0.000, g = 0.800, b = 1.000 },  -- #00CCFF
-        virtue    = { r = 1.000, g = 0.722, b = 0.302 },  -- #FFB84D
-        hs        = { r = 1.000, g = 0.486, b = 0.000 },  -- #FF7C00
-        judgment  = { r = 1.000, g = 0.902, b = 0.000 },
-        hp        = { r = 1.000, g = 0.439, b = 0.439 },  -- #FF7070
-        prism     = { r = 0.773, g = 0.545, b = 1.000 },  -- #C58BFF
-        toll      = { r = 0.424, g = 0.627, b = 1.000 },  -- #6CA0FF
-        armaments = { r = 0.580, g = 0.639, b = 0.722 },  -- #94A3B8
-    },
-}
+local DEFAULTS = NHA.DeriveAlertDefaults(ALERTS, {
+    virtueEnabled = false,
+})
 
 -- =============================================================
 -- Module Table
@@ -594,9 +437,6 @@ PaladinHoly = {
         "UNIT_MAXPOWER",
         "UNIT_SPELLCAST_SENT",
         "UNIT_SPELLCAST_SUCCEEDED",
-        -- Diagnostic-only: handled under the /nha hstrace gate and never evaluated.
-        "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW",
-        "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE",
     },
     unitEvents = {
         UNIT_POWER_FREQUENT = "player",
@@ -605,6 +445,9 @@ PaladinHoly = {
         UNIT_SPELLCAST_SUCCEEDED = "player",
     },
 }
+
+beaconLedgers.bol.mod = PaladinHoly
+beaconLedgers.faith.mod = PaladinHoly
 
 -- Holy Power controls whether Prism is a useful recommendation, but it does not begin a
 -- new audio cycle. Only a confirmed Prism cast (or a full module reset) rearms the cue.
@@ -624,20 +467,29 @@ end
 -- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
 local KEEP_ON_CLEAR = { talents = true }
 
+local function SetGlowTraceEvents(enabled)
+    if enabled then
+        pcall(NHA.RegisterEvent, NHA, "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW")
+        pcall(NHA.RegisterEvent, NHA, "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE")
+    else
+        pcall(NHA.UnregisterEvent, NHA, "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW")
+        pcall(NHA.UnregisterEvent, NHA, "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE")
+    end
+end
+
 -- =============================================================
 -- ClearAllState
 -- =============================================================
 function PaladinHoly:ClearAllState()
     NHA.CancelModuleWork(self, KEEP_ON_CLEAR)
-    if NHA.CooldownTracker.preserveTrackers then
-        for key, value in pairs(state.beaconSnapshot) do
-            if value ~= AURA_ABSENT then state.beaconSnapshot[key] = nil end
-        end
-    else
+    SetGlowTraceEvents(false)
+    local preserve = NHA.CooldownTracker.preserveTrackers == true
+    beaconLedgers.bol:Reset(preserve)
+    beaconLedgers.faith:Reset(preserve)
+    if not preserve then
         wipe(state.beaconSnapshot)
+        wipe(state.beaconHolder)
     end
-    wipe(state.beaconHolder)
-    ClearBeaconSent()
     state.bolActive           = false
     state.bolWasActive        = false
     state.faithActive         = false
@@ -683,15 +535,13 @@ end
 -- Evaluate
 -- =============================================================
 local function CooldownReady(db, key, available)
-    if not db[key .. "Enabled"] or available == false then return false end
-    if available == nil then return nil end
-    return NHA.CooldownTracker:IsReady(cooldowns[key])
+    return NHA.EvalCooldown(db, key, cooldowns[key], available)
 end
 
-local function BeaconReady(db, key, available, spellID)
+local function BeaconReady(db, key, available)
     if not db[key .. "Enabled"] or available == false then return false end
     if available == nil then return nil end
-    local presence = BeaconPresence(key, spellID)
+    local presence = BeaconPresence(key)
     if presence == AURA_UNKNOWN then return nil end
     return presence == AURA_ABSENT
 end
@@ -708,8 +558,8 @@ function PaladinHoly:Evaluate(db)
     Perf.Begin(state)
     local lightAvailable
     if state.virtueTalented ~= nil then lightAvailable = not state.virtueTalented end
-    AH.UpdateReady(state, "bol", BeaconReady(db, "bol", lightAvailable, BEACON_OF_LIGHT_ID))
-    AH.UpdateReady(state, "faith", BeaconReady(db, "faith", state.faithTalented, BEACON_OF_FAITH_ID))
+    AH.UpdateReady(state, "bol", BeaconReady(db, "bol", lightAvailable))
+    AH.UpdateReady(state, "faith", BeaconReady(db, "faith", state.faithTalented))
     AH.UpdateReady(state, "virtue", CooldownReady(db, "virtue", state.virtueTalented))
     Perf.Mark(state, "BEACONS")
 
@@ -754,6 +604,8 @@ end
 -- OnDeactivate
 -- =============================================================
 function PaladinHoly:OnDeactivate(db)
+    state.hsTraceEnabled = false
+    SetGlowTraceEvents(false)
     NHA.CancelModuleWork(self)
     NHA.CooldownTracker:DeactivateSet(cooldownSet)
 end
@@ -901,10 +753,6 @@ local function ScheduleHSTraceRereads(tag)
     end
 end
 
-local ROSTER_UNITS = { player = true }
-for i = 1, 4 do ROSTER_UNITS["party" .. i] = true end
-for i = 1, 40 do ROSTER_UNITS["raid" .. i] = true end
-
 local function DeferredBeaconRefresh()
     ReconcileBeacons()
     NHA.ScheduleEvaluate()
@@ -916,8 +764,7 @@ end
 function PaladinHoly:OnEvent(db, event, ...)
     if event == "UNIT_AURA" then
         local unit = ...
-        if issecretvalue(unit) then return true, true end
-        if type(unit) ~= "string" or not ROSTER_UNITS[unit] then
+        if not NHA.IsRosterUnit(unit) then
             return true, true
         end
         if NHA.SafeInCombat() ~= false then return true, true end
@@ -1014,10 +861,10 @@ function PaladinHoly:OnEvent(db, event, ...)
             state.virtueLastCastAt = now
             NHA.CooldownTracker:Arm(cooldowns.virtue, VIRTUE_BASE_CD)
         elseif spellID == BEACON_OF_LIGHT_ID then
-            RecordBeaconCast("bol", TakeBeaconSentTarget(BEACON_OF_LIGHT_ID, castGUID))
+            RecordBeaconCast("bol", BEACON_OF_LIGHT_ID, castGUID)
             NHA.ScheduleEvaluate()
         elseif spellID == BEACON_OF_FAITH_ID then
-            RecordBeaconCast("faith", TakeBeaconSentTarget(BEACON_OF_FAITH_ID, castGUID))
+            RecordBeaconCast("faith", BEACON_OF_FAITH_ID, castGUID)
             NHA.ScheduleEvaluate()
         elseif spellID == HOLY_SHOCK_ID then
             state.hsLastCastAt = now
@@ -1092,6 +939,7 @@ end
 PaladinHoly.slashCommands = {
     ["hstrace"] = function(self, db)
         state.hsTraceEnabled = not state.hsTraceEnabled
+        SetGlowTraceEvents(state.hsTraceEnabled)
         local diag = _G.NemDiagnostics
         if state.hsTraceEnabled then
             if diag then
@@ -1168,7 +1016,7 @@ PaladinHoly.slashCommands = {
         NHA.Msg("  armamentsMax: " .. tostring(cooldowns.armaments.maxCharges))
         NHA.Msg("  lightsmithActive: " .. tostring(state.lightsmithActive))
         NHA.Msg("  virtueGroupAuraState(53563): " ..
-            tostring(AnyMemberHasAura(BEACON_OF_LIGHT_ID)))
+            tostring(beaconLedgers.bol:ScanGroup()))
 
         local function CountAuraOnGroup(spellId)
             local units = NHA:GetGroupUnits()
@@ -1179,7 +1027,7 @@ PaladinHoly.slashCommands = {
                 local guid     = AA.SafeUnitGUID(unit)
                 local canDedup = guid ~= nil
                 if not canDedup or not seen[guid] then
-                    local aState = FindAuraOnUnit(unit, spellId, true)
+                    local aState = NHA.GroupAuraLedger.CheckOwnUnitAura(unit, spellId, AURA_FIELDS_OWNED)
                     if aState == AURA_PRESENT then
                         count = count + 1
                     elseif aState == AURA_UNKNOWN then

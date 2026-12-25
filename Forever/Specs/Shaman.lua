@@ -1,7 +1,7 @@
 local NHA = _G.NemHealerAlerts
 if not (NHA and NHA.Forever) then return end
 
-local GetTime = GetTime
+local function GetTime() return NHA.GetTime() end
 local issecretvalue = NHA.issecretvalue
 local Perf = NHA.Perf
 local AA = NHA.AuraAccess

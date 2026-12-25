@@ -2,7 +2,7 @@ local NHA = _G.NemHealerAlerts
 if not NHA then return end
 
 local string_format       = string.format
-local GetTime             = GetTime
+local function GetTime() return NHA.GetTime() end
 local issecretvalue       = NHA.issecretvalue
 
 -- =============================================================
@@ -234,45 +234,10 @@ local ALERTS = {
 -- =============================================================
 -- Saved-Variable Defaults
 -- =============================================================
-local DEFAULTS = {
-    lbEnabled           = true,
-    lbSoundEnabled      = true,
-    lbSoundName         = "Druid: Lifebloom Expiring",
-    sotfEnabled         = true,
-    sotfSoundEnabled    = true,
-    sotfSoundName       = "Druid: Soul of the Forest",
-    wgEnabled           = false,
-    wgSoundEnabled      = true,
-    wgSoundName         = "Druid: Wild Growth",
-    castlbEnabled       = true,
-    castlbSoundEnabled  = true,
-    castlbSoundName     = "Druid: Lifebloom Missing",
-    swiftmendEnabled        = true,
-    swiftmendSoundEnabled   = true,
-    swiftmendSoundName      = "Druid: Swiftmend",
-    dnsEnabled          = true,
-    dnsSoundEnabled     = true,
-    dnsSoundName        = "Druid: Nature's Swiftness",
-    effloEnabled        = false,
-    effloSoundEnabled   = true,
-    effloSoundName      = "Druid: Efflorescence",
-    lbAlertText         = nil,
-    castlbAlertText     = nil,
-    sotfAlertText       = nil,
-    wgAlertText         = nil,
-    swiftmendAlertText  = nil,
-    dnsAlertText        = nil,
-    effloAlertText      = nil,
-    alertColors         = {
-        lb        = { r = 0.0,   g = 1.0,   b = 0.400 },
-        castlb    = { r = 0.0,   g = 1.0,   b = 0.400 },
-        sotf      = { r = 0.0,   g = 1.0,   b = 0.898 },
-        wg        = { r = 0.714, g = 1.0,   b = 0.0   },
-        swiftmend = { r = 0.490, g = 0.643, b = 0.800 },  -- #7DA4CC calibrated blued slate
-        dns       = { r = 0.796, g = 1.000, b = 0.302 },  -- #CBFF4D
-        efflo     = { r = 0.200, g = 0.851, b = 0.451 },  -- #33D973
-    },
-}
+local DEFAULTS = NHA.DeriveAlertDefaults(ALERTS, {
+    wgEnabled    = false,
+    effloEnabled = false,
+})
 
 -- Talent identity gates only the proc alerts. Charge capacity comes from the live API.
 local function CheckSOTFTalent()
@@ -297,22 +262,14 @@ end
 -- =============================================================
 -- Taint-Safe Static Workers
 -- =============================================================
-local function SafeNum(val, fallback)
-    if issecretvalue(val) or type(val) ~= "number" then return fallback end
-    return val
-end
+local SafeNum = NHA.SafeNum
 
 -- =============================================================
 -- Swiftmend Dynamic Override (e.g. Dreamsurge)
 -- =============================================================
 -- Read dynamically so temporary spell overrides never depend on hardcoded IDs.
 local function ReadSwiftmendOverride()
-    if not (C_Spell and type(C_Spell.GetOverrideSpell) == "function") then return nil end
-    local ok, override = pcall(C_Spell.GetOverrideSpell, SWIFTMEND_ID)
-    if not ok then return nil end
-    local id = SafeNum(override, nil)
-    if not id or id <= 0 or id % 1 ~= 0 then return nil end
-    return id
+    return NHA.ReadSpellOverride(SWIFTMEND_ID)
 end
 
 local function ClearSwiftmendSentOverride()
@@ -420,16 +377,20 @@ local SOTF_FIELDS = { "auraInstanceID", "expirationTime", "timeMod" }
 -- =============================================================
 -- Lifebloom Cast Reminder
 -- =============================================================
+local LB_AURA_FIELDS     = { "expirationTime", "sourceUnit" }
+local LB_SEED_TOLERANCE  = 0.5
+
+local lbLedger = NHA.GroupAuraLedger:New(nil, {
+    spellID = LIFEBLOOM_ID,
+    fields = LB_AURA_FIELDS,
+    trackExpiry = true,
+    bestByExpiry = true,
+})
+
 local function LBSecondsUntil(at)
     if at == nil then return 0 end
     local remaining = at - GetTime()
     return remaining > 0 and remaining or 0
-end
-
-local function ClearLBSent()
-    state.lbSentSpell  = nil
-    state.lbSentGUID   = nil
-    state.lbSentTarget = nil
 end
 
 local function ResetLBReminder()
@@ -443,7 +404,7 @@ local function ResetLBReminder()
     state.lbActive            = false
     state.castlbActive        = false
     state.castlbWasActive     = false
-    ClearLBSent()
+    lbLedger:Reset(false)
 end
 
 local function ScheduleLBWake(key, at)
@@ -461,23 +422,11 @@ end
 
 -- A secret or empty target name is unknown, never a match.
 local function RecordLBSent(spellID, castGUID, target)
-    ClearLBSent()
-    if issecretvalue(castGUID) or type(castGUID) ~= "string" then return end
-    state.lbSentSpell = spellID
-    state.lbSentGUID  = castGUID
-    if not issecretvalue(target) and type(target) == "string" and target ~= "" then
-        state.lbSentTarget = target
-    end
+    lbLedger:RecordSent(castGUID, target, spellID)
 end
 
 local function TakeLBSentTarget(spellID, castGUID)
-    local target
-    if state.lbSentSpell == spellID and not issecretvalue(castGUID)
-       and type(castGUID) == "string" and castGUID == state.lbSentGUID then
-        target = state.lbSentTarget
-    end
-    ClearLBSent()
-    return target
+    return lbLedger:TakeSentTarget(castGUID, spellID)
 end
 
 -- Carry-over needs proof the recast landed on the same player. Without it the cast counts
@@ -499,6 +448,8 @@ local function RecordLBCast(target)
     state.lbActive            = false
     state.castlbActive        = false
     state.castlbWasActive     = false
+    lbLedger:SetPresence(AURA_PRESENT)
+    lbLedger:RecordHolderFromTarget(target)
     ScheduleLBReminder()
     NHA.ScheduleEvaluate()
 end
@@ -506,17 +457,19 @@ end
 -- Overgrowth applies Lifebloom through a Nature's Swiftness Regrowth with no Lifebloom
 -- cast. Unless that Regrowth provably hit the current holder, the holder is unknown.
 local function RecordOvergrowthRegrowth(target)
-    if target == nil or target ~= state.lbTarget then state.lbTarget = nil end
+    if target == nil or target ~= state.lbTarget then
+        state.lbTarget = nil
+        lbLedger:SetHolderGUID(AA.HOLDER_UNKNOWN)
+    end
 end
 
 -- =============================================================
 -- Lifebloom out-of-combat reconciliation
 -- =============================================================
 -- Auras are readable only out of combat. A read corrects the cast clock; UNKNOWN keeps it.
-local LB_AURA_FIELDS     = { "expirationTime", "sourceUnit" }
-local LB_SEED_TOLERANCE  = 0.5
-
-local function SeedLBFromAura(expiry, target)
+local function SeedLBFromAura(expiry, target, holderGUID)
+    lbLedger:SetPresence(AURA_PRESENT)
+    lbLedger:SetHolderGUID(holderGUID or AA.HOLDER_UNKNOWN)
     if state.lbExpiry ~= nil and math.abs(state.lbExpiry - expiry) < LB_SEED_TOLERANCE then
         if state.lbTarget == nil then state.lbTarget = target end
         return
@@ -546,20 +499,6 @@ local function ClearLBFromAbsence()
     NHA.ScheduleEvaluate()
 end
 
--- Ownership must come from sourceUnit, never isFromPlayerOrPlayerPet.
-local function OwnLifebloomOn(unit)
-    local exists = AA.UnitPresence(unit)
-    if exists == nil then return AURA_UNKNOWN end
-    if exists == false then return AURA_ABSENT end
-    local result, data = AA.GetAuraBySpellID(unit, LIFEBLOOM_ID, LB_AURA_FIELDS, "HELPFUL|PLAYER")
-    if result == AURA_ABSENT then return AURA_ABSENT end
-    if result ~= AURA_PRESENT or type(data) ~= "table" then return AURA_UNKNOWN end
-    if AA.IsOwnSource(data.sourceUnit) then
-        return AURA_PRESENT, data
-    end
-    return AURA_UNKNOWN
-end
-
 -- Matches the UNIT_SPELLCAST_SENT target form; a mismatch only drops carry-over.
 local function LBHolderName(unit)
     local ok, name, realm = pcall(UnitName, unit)
@@ -571,33 +510,19 @@ end
 
 local function ReconcileLifebloomAura()
     if NHA.SafeInCombat() ~= false then return end
-    local units = NHA:GetGroupUnits()
-    if not units then return end
-    local now = GetTime()
-    local seen, sawUnknown = {}, false
-    local bestExpiry, bestUnit
-    for _, unit in ipairs(units) do
-        local guid = AA.SafeUnitGUID(unit)
-        if guid == nil or not seen[guid] then
-            if guid then seen[guid] = true end
-            local result, data = OwnLifebloomOn(unit)
-            if result == AURA_PRESENT then
-                local expiry = SafeNum(data.expirationTime, nil)
-                if expiry ~= nil and expiry > now then
-                    if bestExpiry == nil or expiry > bestExpiry then
-                        bestExpiry, bestUnit = expiry, unit
-                    end
-                else
-                    sawUnknown = true
-                end
-            elseif result ~= AURA_ABSENT then
-                sawUnknown = true
-            end
-        end
+    local result, bestExpiry, bestGUID, bestUnit = lbLedger:ScanGroup()
+    if result == AURA_PRESENT and bestExpiry ~= nil then
+        SeedLBFromAura(bestExpiry, LBHolderName(bestUnit), bestGUID)
+    elseif result == AURA_ABSENT then
+        lbLedger:SetPresence(AURA_ABSENT)
+        lbLedger:SetHolderGUID(nil)
+        ClearLBFromAbsence()
     end
-    if bestExpiry ~= nil then
-        SeedLBFromAura(bestExpiry, LBHolderName(bestUnit))
-    elseif not sawUnknown then
+end
+
+local function RetireMissingLifebloomHolder()
+    local retired, reason = lbLedger:OnRosterUpdate()
+    if retired and reason == "left" then
         ClearLBFromAbsence()
     end
 end
@@ -659,6 +584,8 @@ DruidResto = {
     alerts    = ALERTS,
     defaults  = DEFAULTS,
     state     = state,
+    traceKey  = "wg",
+    traceSpellIDs = { [WILD_GROWTH_ID] = true },
 
     extraEvents = {
         "UNIT_AURA",
@@ -676,6 +603,8 @@ DruidResto = {
         UNIT_SPELLCAST_SUCCEEDED = "player",
     },
 }
+
+lbLedger.mod = DruidResto
 
 -- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
 local KEEP_ON_CLEAR = { talents = true }
@@ -782,14 +711,7 @@ function DruidResto:Evaluate(db)
     state.swiftmendActive = swReady == true
     NHA.Perf.Mark(state, "SM")
 
-    local dnsReady = false
-    if db.dnsEnabled then
-        if state.hasNSTalent == nil then
-            dnsReady = nil
-        elseif state.hasNSTalent == true then
-            dnsReady = NHA.CooldownTracker:IsReady(cooldowns.dns)
-        end
-    end
+    local dnsReady = NHA.EvalCooldown(db, "dns", cooldowns.dns, state.hasNSTalent)
     NHA.AlertHelpers.UpdateReady(state, "dns", dnsReady)
 
     local effloReady = false
@@ -1058,13 +980,13 @@ function DruidResto:OnEvent(db, event, ...)
         state.sotfTimeMod            = 1
         state.sotfInstID             = nil
         SeedCooldowns()
-        NHA.DeferForModule(self, "talents", TALENT_REPROBE_DELAY, function()
+        NHA.DeferTalentRefresh(self, function()
             RefreshDruidTalents()
             if state.hasSOTFTalent then UpdateSOTFForPlayer() end
             RefreshLifebloomKnown()
             SeedCooldowns()
             NHA.ScheduleEvaluate()
-        end)
+        end, TALENT_REPROBE_DELAY)
         return false
     end
 
@@ -1076,6 +998,15 @@ function DruidResto:OnEvent(db, event, ...)
         UpdateSOTFForPlayer()
         SeedCooldowns()
         return false
+    end
+
+    if event == "GROUP_ROSTER_UPDATE" then
+        RetireMissingLifebloomHolder()
+        NHA.DeferForModule(self, "lb-roster", 0.2, function()
+            ReconcileLifebloomAura()
+            NHA.ScheduleEvaluate()
+        end)
+        return true
     end
 
     if event == "PLAYER_REGEN_ENABLED" then

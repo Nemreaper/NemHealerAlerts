@@ -2,6 +2,18 @@
 
 ---
 
+## v12.1.31 — December 25, 2026
+
+### Core Architecture & Aura Tracking
+
+- **Modularized core subsystems into `Core/` modules.** Extracted `AuraAccess`, `CooldownTracker`, `GroupAuraLedger`, `MediaCatalog`, `OptionsPanel`, `ProfileStore`, and `VoiceScheduler` into dedicated `Core/` modules well below Lua 5.1 local-variable limits.
+- **Shared group aura ledger and spec reliability improvements.** Consolidated group aura tracking in `Core/GroupAuraLedger.lua`, fixed Restoration Druid Lifebloom timer drift, deepened `NemSpecHelpers`, decoupled diagnostic traces, and gated Holy Paladin glow event listeners.
+
+### Options, Diagnostics & Suite Parity
+
+- **Added Disable in Town and Mute Voice in Solo World controls.** Added town suppression and solo-world voice mute toggles matching the Nem alert suite across all 11 locales.
+- **Upgraded shared `/nemdiag` diagnostics to v4 rev 4.** Synced shared `NemDiagnostics.lua` to v4 rev 4 in lockstep across all five Nem addons.
+
 ## v12.1.30 — December 24, 2026
 
 ### Combat Aura Reliability & Hot-Path Performance

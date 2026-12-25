@@ -2,7 +2,7 @@ local NHA = _G.NemHealerAlerts
 if not NHA then return end
 
 local string_format       = string.format
-local GetTime             = GetTime
+local function GetTime() return NHA.GetTime() end
 local issecretvalue       = NHA.issecretvalue
 
 -- =============================================================
@@ -22,18 +22,9 @@ local state, cooldownSet, cooldowns
 -- =============================================================
 -- Talent Checks
 -- =============================================================
-local function ReadOverrideOf(spellID)
-    local query = (C_Spell and C_Spell.GetOverrideSpell)
-        or (C_SpellBook and C_SpellBook.FindSpellOverrideByID)
-    if type(query) ~= "function" then return nil end
-    local ok, overrideID = pcall(query, spellID, nil, true)
-    if not ok or overrideID == nil or issecretvalue(overrideID) then return nil end
-    return overrideID
-end
-
 -- A readable base override proves the base kick. A failed query cannot do so.
 local function CheckRushingWindKickTalent()
-    local override = ReadOverrideOf(RISING_SUN_KICK_ID)
+    local override = NHA.ReadSpellOverride(RISING_SUN_KICK_ID, true)
     if override == RUSHING_WIND_KICK_ID then return true end
     if override == RISING_SUN_KICK_ID then return false end
     if NHA.IsKnownSpell(RUSHING_WIND_KICK_ID) == true then return true end
@@ -204,26 +195,7 @@ local ALERTS = {
 -- =============================================================
 -- Saved-Variable Defaults
 -- =============================================================
-local DEFAULTS = {
-    rwkEnabled           = true,
-    rwkSoundEnabled      = true,
-    rwkSoundName         = "Monk: Rushing Wind Kick",
-    rskEnabled           = true,
-    rskSoundEnabled      = true,
-    rskSoundName         = "Monk: Rising Sun Kick",
-    tftEnabled           = true,
-    tftSoundEnabled      = true,
-    tftSoundName         = "Monk: Thunder Focus Tea",
-    rmcapEnabled         = true,
-    rmcapSoundEnabled    = true,
-    rmcapSoundName       = "Monk: Renewing Mist",
-    alertColors          = {
-        rwk      = { r = 0.600, g = 0.949, b = 0.780 },  -- #99F2C7
-        rsk      = { r = 1.000, g = 0.784, b = 0.365 },  -- #FFC85D
-        tft      = { r = 0.298, g = 0.749, b = 1.000 },  -- #4CBFFF
-        rmcap    = { r = 0.000, g = 0.820, b = 1.000 },
-    },
-}
+local DEFAULTS = NHA.DeriveAlertDefaults(ALERTS)
 
 -- =============================================================
 -- Module Table
@@ -271,13 +243,6 @@ end
 -- =============================================================
 -- Evaluate
 -- =============================================================
-local function UpdateCooldown(key, enabled, tracker)
-    local ready
-    if enabled == true then ready = NHA.CooldownTracker:IsReady(tracker)
-    elseif enabled == false then ready = false end
-    NHA.AlertHelpers.UpdateReady(state, key, ready)
-end
-
 function MonkMW:Evaluate(db)
     NHA.Perf.Begin(state)
     local rskAvailable, rwkAvailable
@@ -285,12 +250,12 @@ function MonkMW:Evaluate(db)
         rskAvailable = state.kickVariant == "rsk"
         rwkAvailable = state.kickVariant == "rwk"
     end
-    UpdateCooldown("rsk", db.rskEnabled and rskAvailable, cooldowns.kick)
-    UpdateCooldown("rwk", db.rwkEnabled and rwkAvailable, cooldowns.kick)
+    NHA.AlertHelpers.UpdateReady(state, "rsk", NHA.EvalCooldown(db, "rsk", cooldowns.kick, rskAvailable))
+    NHA.AlertHelpers.UpdateReady(state, "rwk", NHA.EvalCooldown(db, "rwk", cooldowns.kick, rwkAvailable))
     NHA.Perf.Mark(state, "KICK")
-    UpdateCooldown("tft", db.tftEnabled, cooldowns.tft)
+    NHA.AlertHelpers.UpdateReady(state, "tft", NHA.EvalCooldown(db, "tft", cooldowns.tft, true))
     NHA.Perf.Mark(state, "TFT")
-    UpdateCooldown("rmcap", db.rmcapEnabled, cooldowns.rmcap)
+    NHA.AlertHelpers.UpdateReady(state, "rmcap", NHA.EvalCooldown(db, "rmcap", cooldowns.rmcap, true))
     NHA.Perf.Mark(state, "END")
 end
 
@@ -393,7 +358,7 @@ function MonkMW:OnEvent(db, event, ...)
     or event == "TRAIT_CONFIG_UPDATED" then
         -- The spellbook has not settled yet, so the axis is re-read once rather than believed now.
         state.hasRushingWindKick, state.kickVariant = nil, nil
-        NHA.DeferForModule(self, "talents", 0.5, function()
+        NHA.DeferTalentRefresh(self, function()
             ApplyKickVariant()
             SeedCooldowns()
             NHA.ScheduleEvaluate()
@@ -440,7 +405,7 @@ MonkMW.slashCommands = {
         local kick = cooldowns.kick
         NHA.Msg("  kickVariant: "      .. tostring(state.kickVariant)
             .. "  (hasRushingWindKick=" .. tostring(state.hasRushingWindKick) .. ")")
-        NHA.Msg("  overrideOf(107428): " .. tostring(ReadOverrideOf(RISING_SUN_KICK_ID)))
+        NHA.Msg("  overrideOf(107428): " .. tostring(NHA.ReadSpellOverride(RISING_SUN_KICK_ID, true)))
         NHA.Msg("  kickTracker: known=" .. tostring(kick.known)
             .. " cdSpell=" .. tostring(kick.cooldownSpellID)
             .. " duration=" .. tostring(kick.duration))

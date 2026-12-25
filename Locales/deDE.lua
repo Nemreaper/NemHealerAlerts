@@ -7,6 +7,8 @@ L:RegisterLocale("deDE", {
     ["Combat Only"] = "Nur im Kampf",
     ["Enable Voice Alerts"] = "Sprachhinweise aktivieren",
     ["Mute Already-Ready Spells on Pull"] = "Bereite Zauber beim Pull stummschalten",
+    ["Disable in Town / Rest Areas"] = "In Städten / Ruhebereichen deaktivieren",
+    ["Mute Voice in Solo World"] = "Stimme in Solo-Welt stummschalten",
     ["Enable Fire Breath Outside Flameshaper"] = "Feueratem außerhalb von Flammenformer aktivieren",
     ["Stasis Release"] = "Stasis auslösen",
     ["* RELEASE STASIS *"] = "* STASIS AUSLÖSEN *",

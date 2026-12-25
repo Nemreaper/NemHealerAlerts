@@ -162,35 +162,9 @@ local ALERTS = {
 -- =============================================================
 -- Saved-Variable Defaults
 -- =============================================================
-local DEFAULTS = {
-    vsEnabled            = true,
-    vsSoundEnabled       = true,
-    vsSoundName          = "Priest: Void Shield",
-    pwsEnabled           = true,
-    pwsSoundEnabled      = true,
-    pwsSoundName         = "Priest: Power Word Shield",
-    penEnabled           = true,
-    penSoundEnabled      = true,
-    penSoundName         = "Priest: Penance",
-    pwrEnabled           = true,
-    pwrSoundEnabled      = true,
-    pwrSoundName         = "Priest: Radiance",
-    mbEnabled            = true,
-    mbSoundEnabled       = true,
-    mbSoundName          = "Priest: Mind Blast",
-    riftEnabled          = true,
-    riftSoundEnabled     = false,
-    riftSoundName        = "Priest: Entropic Rift",
-    riftTimerShown       = true,
-    alertColors          = {
-        vs   = { r = 0.816, g = 0.502, b = 1.000 },  -- #D080FF
-        pws  = { r = 1.000, g = 1.000, b = 1.000 },
-        pen  = { r = 0.055, g = 1.000, b = 0.973 },  -- #0EFFF8
-        pwr  = { r = 1.000, g = 0.855, b = 0.224 },  -- #FFDA39
-        mb   = { r = 0.745, g = 0.580, b = 1.000 },  -- #BE94FF
-        rift = { r = 0.702, g = 0.533, b = 1.000 },  -- #B388FF
-    },
-}
+local DEFAULTS = NHA.DeriveAlertDefaults(ALERTS, {
+    riftSoundEnabled = false,
+})
 
 local PriestDisc = {
     class = "PRIEST", specIndex = 1, specID = 256, specName = "Discipline",
@@ -242,15 +216,8 @@ function PriestDisc:Evaluate(db)
     Perf.Mark(state, "SHIELD")
 
     for _, key in ipairs({ "pen", "pwr", "mb" }) do
-        local ready = false
-        if db[key .. "Enabled"] then
-            if key == "mb" and state.hasVoidweaverTalent ~= true then
-                if state.hasVoidweaverTalent == nil then ready = nil end
-            else
-                ready = CT:IsReady(cooldowns[key])
-            end
-        end
-        AH.UpdateReady(state, key, ready)
+        local available = (key == "mb") and state.hasVoidweaverTalent or true
+        AH.UpdateReady(state, key, NHA.EvalCooldown(db, key, cooldowns[key], available))
     end
     Perf.Mark(state, "COOLDOWNS")
 
@@ -340,7 +307,7 @@ function PriestDisc:OnEvent(db, event, ...)
         or event == "SPELLS_CHANGED" then
         RefreshTalents()
         CT:SeedSet(cooldownSet)
-        NHA.DeferForModule(self, "talents", 0.5, function()
+        NHA.DeferTalentRefresh(self, function()
             RefreshTalents()
             CT:SeedSet(cooldownSet)
             NHA.ScheduleEvaluate()

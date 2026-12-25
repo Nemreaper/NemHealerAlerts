@@ -7,6 +7,8 @@ L:RegisterLocale("ruRU", {
     ["Combat Only"] = "Только в бою",
     ["Enable Voice Alerts"] = "Включить голосовые оповещения",
     ["Mute Already-Ready Spells on Pull"] = "Заглушать уже готовые заклинания на пулле",
+    ["Disable in Town / Rest Areas"] = "Отключить в городах / зонах отдыха",
+    ["Mute Voice in Solo World"] = "Без звука голоса в соло-мире",
     ["Enable Fire Breath Outside Flameshaper"] = "Включить Огненное дыхание вне Пламеносца",
     ["Stasis Release"] = "Высвободить Стазис",
     ["* RELEASE STASIS *"] = "* ВЫСВОБОДИТЬ СТАЗИС *",

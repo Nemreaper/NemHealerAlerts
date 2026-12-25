@@ -7,6 +7,8 @@ L:RegisterLocale("itIT", {
     ["Combat Only"] = "Solo in combattimento",
     ["Enable Voice Alerts"] = "Attiva gli avvisi vocali",
     ["Mute Already-Ready Spells on Pull"] = "Silenzia incantesimi già pronti all'ingaggio",
+    ["Disable in Town / Rest Areas"] = "Disattiva in città / zone di riposo",
+    ["Mute Voice in Solo World"] = "Silenzia voce nel mondo in solitaria",
     ["Enable Fire Breath Outside Flameshaper"] = "Attiva Soffio di Fuoco fuori da Plasmatore di Fiamme",
     ["Stasis Release"] = "Rilascia Stasi",
     ["* RELEASE STASIS *"] = "* RILASCIA STASI *",

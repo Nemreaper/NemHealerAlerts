@@ -4,7 +4,7 @@
 ## Category-enUS: Combat
 ## IconTexture: Interface\AddOns\NemHealerAlerts\Media\logo
 ## Author: Nemreaper
-## Version: 12.1.30
+## Version: 12.1.31
 ## SavedVariables: NemHealerAlertsSV, NemDiagnosticsDB
 ## X-License: MIT
 
@@ -32,6 +32,13 @@ NemDiagnostics.lua
 
 NemVoiceDurations.lua
 NemHealerAlerts.lua
+Core\MediaCatalog.lua
+Core\ProfileStore.lua
+Core\AuraAccess.lua
+Core\GroupAuraLedger.lua
+Core\CooldownTracker.lua
+Core\VoiceScheduler.lua
+Core\OptionsPanel.lua
 NemSpecHelpers.lua
 
 Specs\DruidRestoration.lua

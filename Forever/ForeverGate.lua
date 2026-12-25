@@ -44,10 +44,14 @@ local function Num(value)
     return value
 end
 
+local function IndexField(tbl, key)
+    return tbl[key]
+end
+
 -- ok=false means the read itself failed or produced a secret, which is not the same as absent.
 local function RawField(source, key)
     if IsSecret(source) or type(source) ~= "table" then return false end
-    local ok, value = pcall(function() return source[key] end)
+    local ok, value = pcall(IndexField, source, key)
     if not ok or IsSecret(value) then return false end
     return true, value
 end

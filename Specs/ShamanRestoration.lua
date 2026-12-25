@@ -3,10 +3,8 @@ if not NHA then return end
 
 local pairs, ipairs = pairs, ipairs
 local string_format = string.format
-local GetTime = GetTime
-local UnitAffectingCombat = UnitAffectingCombat
+local function GetTime() return NHA.GetTime() end
 local C_Spell = C_Spell
-local C_ClassTalents = C_ClassTalents
 local issecretvalue = NHA.issecretvalue
 local AA = NHA.AuraAccess
 local AURA_PRESENT, AURA_ABSENT, AURA_UNKNOWN = AA.PRESENT, AA.ABSENT, AA.UNKNOWN
@@ -88,23 +86,12 @@ local ALERTS = {
     { key="ws", spellID=WATER_SHIELD_ID, spellFallback="Water Shield", textSpellFallback="WATER SHIELD", label="%s", text="* %s *", defaultColor={r=.251,g=.651,b=1.000}, hasTimer=false, yOffset=-150, defaultSound="Shaman: Water Shield", rank=11, priority=NHA.VOICE_PRIO_HIGH, pullMuteExempt=true },
 }
 
-local DEFAULTS = { rtEnabled=true, rtSoundEnabled=true, rtSoundName="Shaman: Riptide",
-    hstEnabled=true, hstSoundEnabled=true, hstSoundName="Shaman: Healing Stream Totem", hstStormEnabled=true, hstStormSoundEnabled=true, hstStormSoundName="Shaman: Stormstream Totem", ulEnabled=true, ulSoundEnabled=true, ulSoundName="Shaman: Unleash Life",
-    nsEnabled=false, nsSoundEnabled=true, nsSoundName="Shaman: Nature's Swiftness", asEnabled=true, asSoundEnabled=true, asSoundName="Shaman: Ancestral Swiftness",
-    hrEnabled=false, hrSoundEnabled=true, hrSoundName="Shaman: Healing Rain", stEnabled=true, stSoundEnabled=true, stSoundName="Shaman: Surging Totem",
-    downpourEnabled=true, downpourSoundEnabled=true, downpourSoundName="Shaman: Downpour", downpourTimerShown=true,
-    esEnabled=true, esSoundEnabled=true, esSoundName="Shaman: Earth Shield",
-    wsEnabled=true, wsSoundEnabled=true, wsSoundName="Shaman: Water Shield" }
+local DEFAULTS = NHA.DeriveAlertDefaults(ALERTS, {
+    nsEnabled = false,
+    hrEnabled = false,
+})
 
-local function ReadOverrideID(baseID)
-    if not (C_Spell and C_Spell.GetOverrideSpell) then return nil end
-    local ok, override = pcall(C_Spell.GetOverrideSpell, baseID)
-    if not ok or issecretvalue(override) or type(override) ~= "number"
-        or override <= 0 or override % 1 ~= 0 then
-        return nil
-    end
-    return override
-end
+local ReadOverrideID = NHA.ReadSpellOverride
 
 local function RefreshHeroFlags()
     -- Standalone talent: use the override-aware spellbook query, not a blanket
@@ -139,45 +126,13 @@ local function SyncStormstreamFlag()
     if maximum ~= nil then state.hasStormstream = maximum >= 3 end
 end
 
-local AURA_FIELDS_OWNED = { "sourceUnit" }
-
-local function OwnershipState(data)
-    if type(data) ~= "table" then return AURA_UNKNOWN end
-    return AA.IsOwnSource(data.sourceUnit) and AURA_PRESENT or AURA_UNKNOWN
-end
-
-local function FindOwnAuraOnUnit(unit, spellID)
-    local exists = AA.UnitPresence(unit)
-    if exists == nil then return AURA_UNKNOWN end
-    if exists == false then return AURA_ABSENT end
-    local result, data = AA.GetAuraBySpellID(unit, spellID, AURA_FIELDS_OWNED, "HELPFUL|PLAYER")
-    if result ~= AURA_PRESENT then return result end
-    return OwnershipState(data)
-end
-
-local function ClearESSent()
-    state.esSentGUID = nil
-    state.esSentTarget = nil
-end
-
-local function RecordESSent(castGUID, target)
-    ClearESSent()
-    if issecretvalue(castGUID) or type(castGUID) ~= "string" then return end
-    state.esSentGUID = castGUID
-    if not issecretvalue(target) and type(target) == "string" and target ~= "" then
-        state.esSentTarget = target
-    end
-end
-
-local function TakeESSentTarget(castGUID)
-    local target
-    if not issecretvalue(castGUID) and type(castGUID) == "string"
-       and castGUID == state.esSentGUID then
-        target = state.esSentTarget
-    end
-    ClearESSent()
-    return target
-end
+local esLedger = NHA.GroupAuraLedger:New(nil, {
+    spellID = EARTH_SHIELD_ID,
+    presenceTable = state,
+    presenceKey = "esAlly",
+    holderTable = state,
+    holderKey = "esAllyHolder",
+})
 
 local function ClassifyESTarget(target)
     if issecretvalue(target) or type(target) ~= "string" or target == "" then return nil end
@@ -200,48 +155,8 @@ local function ClassifyESTarget(target)
     return "ally"
 end
 
-local function AnyMemberHasOwnEarthShield(holderGUID)
-    local units = NHA:GetGroupUnits()
-    if not units then return AURA_UNKNOWN, nil end
-    local seen = {}
-    local sawUnknown = false
-    for _, unit in ipairs(units) do
-        local guid = AA.SafeUnitGUID(unit)
-        local canDedup = guid ~= nil
-        if not canDedup or not seen[guid] then
-            local exists = AA.UnitPresence(unit)
-            if exists == nil then
-                sawUnknown = true
-            elseif exists == true then
-                local disposition = AA.UnitScanDisposition(unit, guid, holderGUID)
-                if disposition == "scan" then
-                    local res = FindOwnAuraOnUnit(unit, EARTH_SHIELD_ID)
-                    if res == AURA_PRESENT then
-                        return AURA_PRESENT, guid
-                    elseif res == AURA_UNKNOWN then
-                        sawUnknown = true
-                    end
-                elseif disposition == "unknown" then
-                    sawUnknown = true
-                end
-            end
-            if canDedup then seen[guid] = true end
-        end
-    end
-    return (sawUnknown and AURA_UNKNOWN or AURA_ABSENT), nil
-end
-
 local function RetireMissingEarthShieldHolder()
-    local holderGUID = state.esAllyHolder
-    if holderGUID == nil or holderGUID == AA.HOLDER_UNKNOWN then return end
-    local inGroup = AA.IsGUIDInGroup(holderGUID)
-    if inGroup == true then return end
-    if inGroup == false then
-        state.esAllyHolder = nil
-    end
-    if state.esAlly == AURA_PRESENT then
-        state.esAlly = nil
-    end
+    if not esLedger:OnRosterUpdate() then return end
     if state.esPresence == AURA_PRESENT then
         if state.hasElementalOrbit == true or state.esSelf ~= AURA_PRESENT then
             state.esPresence = nil
@@ -253,7 +168,7 @@ local function ReadShieldSnapshots(ignoreRestrictionGate)
     if not ignoreRestrictionGate and not AA.AllRestrictionsInactive() then return end
     if NHA.SafeInCombat() ~= false then return end
     if state.hasEarthShield == true then
-        local groupRes, holderGUID = AnyMemberHasOwnEarthShield(state.esAllyHolder)
+        local groupRes, _, holderGUID = esLedger:ScanGroup()
         local selfRes = AA.GetAuraBySpellID("player", EARTH_SHIELD_SELF_AURA_ID)
         if groupRes == AURA_PRESENT then
             state.esAlly = AURA_PRESENT
@@ -323,8 +238,10 @@ local function SafeSpellName(spellID)
 end
 
 local ShamanResto = { class="SHAMAN", specIndex=3, specID=264, specName="Restoration", alerts=ALERTS, defaults=DEFAULTS, state=state,
+    traceKey="hr", traceSpellIDs={ [HEALING_RAIN_ID] = true },
     extraEvents={"UNIT_AURA", "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "PLAYER_SPECIALIZATION_CHANGED"},
     unitEvents={ UNIT_SPELLCAST_SENT = "player", UNIT_SPELLCAST_SUCCEEDED = "player" } }
+esLedger.mod = ShamanResto
 
 -- A solo Evaluate clears gameplay state on every pass; the talent re-probe is not gameplay.
 local KEEP_ON_CLEAR = { talents = true }
@@ -344,19 +261,16 @@ function ShamanResto:ClearAllState()
     state.downpourConsumedOverride = false
     state.esWasActive = false
     state.wsWasActive = false
-    ClearESSent()
+    esLedger:Reset(NHA.CooldownTracker.preserveTrackers == true)
     if NHA.CooldownTracker.preserveTrackers then
         if state.esPresence ~= AURA_ABSENT then state.esPresence = nil end
         if state.wsPresence ~= AURA_ABSENT then state.wsPresence = nil end
-        if state.esAlly ~= AURA_ABSENT then state.esAlly = nil end
         if state.esSelf ~= AURA_ABSENT then state.esSelf = nil end
     else
         state.esPresence = nil
         state.wsPresence = nil
-        state.esAlly = nil
         state.esSelf = nil
     end
-    state.esAllyHolder = nil
     NHA.CancelModuleWork(self, KEEP_ON_CLEAR)
     -- Derived from preserved charge state: clearing it blanks the Stormstream alert post-rez.
     NHA.CooldownTracker:ResetSet(cooldownSet)
@@ -455,10 +369,6 @@ function ShamanResto:OnDeactivate()
     NHA.CooldownTracker:DeactivateSet(cooldownSet)
 end
 
-local ROSTER_UNITS = { player = true }
-for i = 1, 4 do ROSTER_UNITS["party" .. i] = true end
-for i = 1, 40 do ROSTER_UNITS["raid" .. i] = true end
-
 local function DeferredShieldRefresh()
     ReadShieldSnapshots()
     NHA.ScheduleEvaluate()
@@ -467,8 +377,7 @@ end
 function ShamanResto:OnEvent(db, event, ...)
     if event == "UNIT_AURA" then
         local unit = ...
-        if issecretvalue(unit) then return true, true end
-        if type(unit) ~= "string" or not ROSTER_UNITS[unit] then
+        if not NHA.IsRosterUnit(unit) then
             return true, true
         end
         if NHA.SafeInCombat() ~= false then return true, true end
@@ -486,7 +395,7 @@ function ShamanResto:OnEvent(db, event, ...)
         local unit, target, castGUID, spellID = ...
         if not issecretvalue(unit) and type(unit) == "string" and unit == "player" then
             if not issecretvalue(spellID) and type(spellID) == "number" and spellID == EARTH_SHIELD_ID then
-                RecordESSent(castGUID, target)
+                esLedger:RecordSent(castGUID, target, EARTH_SHIELD_ID)
             end
         end
         return true, true
@@ -515,7 +424,7 @@ function ShamanResto:OnEvent(db, event, ...)
                 state.downpourExpire = 0
                 state.downpourConsumedOverride = true
             elseif spellID == EARTH_SHIELD_ID then
-                local target = TakeESSentTarget(castGUID)
+                local target = esLedger:TakeSentTarget(castGUID, EARTH_SHIELD_ID)
                 local kind = ClassifyESTarget(target)
                 if kind == "self" then
                     state.esSelf = AURA_PRESENT
@@ -524,7 +433,7 @@ function ShamanResto:OnEvent(db, event, ...)
                     end
                 elseif kind == "ally" then
                     state.esAlly = AURA_PRESENT
-                    state.esAllyHolder = AA.ResolveGroupUnitGUIDByName(target) or AA.HOLDER_UNKNOWN
+                    esLedger:RecordHolderFromTarget(target)
                 else
                     if state.hasElementalOrbit == false
                         or state.esAlly == AURA_PRESENT
@@ -574,7 +483,7 @@ function ShamanResto:OnEvent(db, event, ...)
         state.hasNaturesSwiftness, state.hasHealingRain = nil, nil
         state.hasFarseer, state.hasTotemic = nil, nil
         state.hasDownpourTalent, state.hasEarthShield, state.hasWaterShield, state.hasElementalOrbit = nil, nil, nil, nil
-        NHA.DeferForModule(self, "talents", 0.5, function()
+        NHA.DeferTalentRefresh(self, function()
             RefreshHeroFlags()
             SeedCooldowns()
             ReadShieldSnapshots()
@@ -598,144 +507,15 @@ local SPELL_DUMP = {
     { name = "WATER_SHIELD_ID", id = WATER_SHIELD_ID },
 }
 
-local function DumpSafeValue(value)
-    if value == nil or issecretvalue(value) then return nil end
-    return value
-end
-
-local function DumpField(object, field)
-    if not object or issecretvalue(object) then return nil end
-    local ok, value = pcall(function() return object[field] end)
-    return ok and DumpSafeValue(value) or nil
-end
-
-local function DumpKnown(id)
-    if not IsPlayerSpell then return nil end
-    local ok, known = pcall(IsPlayerSpell, id)
-    if not ok then return nil end
-    return DumpSafeValue(known)
-end
-
-local function DumpDuration(value)
-    value = DumpSafeValue(value)
-    if value == nil then return nil end
-    if type(value) == "table" then
-        local methodOK, method = pcall(function() return value.GetTotalDuration end)
-        if not methodOK or not method or issecretvalue(method) then return nil end
-        local totalOK, total = pcall(method, value)
-        if not totalOK then return nil end
-        value = DumpSafeValue(total)
-    end
-    return type(value) == "number" and value or nil
-end
-
-local function DumpRemainingCooldown(entry)
-    if not C_Spell then return nil end
-    local getter = entry.charges and C_Spell.GetSpellCharges or C_Spell.GetSpellCooldown
-    if not getter then return nil end
-    local ok, info = pcall(getter, entry.cooldownSpellID or entry.id)
-    if not ok or not info or issecretvalue(info) then return nil end
-    local start = DumpSafeValue(DumpField(info, entry.charges and "cooldownStartTime" or "startTime"))
-    local duration = DumpDuration(DumpField(info, entry.charges and "cooldownDuration" or "duration"))
-    if start == nil or duration == nil then return nil end
-    if start == 0 and duration == 0 then return 0 end
-    return math.max(0, start + duration - GetTime())
-end
-
-local function DumpBaseCooldown(id)
-    if not GetSpellBaseCooldown then return nil, nil end
-    local ok, milliseconds = pcall(GetSpellBaseCooldown, id)
-    milliseconds = ok and DumpSafeValue(milliseconds) or nil
-    if type(milliseconds) ~= "number" then return nil, nil end
-    return milliseconds / 1000, milliseconds
-end
-
-local function DumpFormat(value)
-    if value == nil then return "?" end
-    if type(value) == "number" then return string_format("%.1f", value) end
-    return tostring(value)
-end
-
-local function DumpChargeState(id)
-    if not C_Spell or not C_Spell.GetSpellCharges then
-        NHA.Msg("  charges=unavailable")
-        return
-    end
-    local ok, info = pcall(C_Spell.GetSpellCharges, id)
-    local containerSecret = info ~= nil and issecretvalue(info)
-    NHA.Msg(string_format("  charges container=%s secret=%s", ok and "present" or "error", tostring(containerSecret)))
-    if not ok or not info or containerSecret then return end
-    for _, field in ipairs({ "currentCharges", "maxCharges", "isActive", "cooldownStartTime", "cooldownDuration" }) do
-        local fieldOK, value = pcall(function() return info[field] end)
-        local fieldSecret = fieldOK and value ~= nil and issecretvalue(value)
-        NHA.Msg(string_format("  charges.%s=%s secret=%s", field,
-            DumpFormat(fieldOK and DumpSafeValue(value) or nil), tostring(fieldSecret)))
-    end
-end
-
-local function DumpSpell(entry)
-    local name = SafeSpellName(entry.id)
-    local known = DumpKnown(entry.id)
-    local observed, observedMs = DumpBaseCooldown(entry.id)
-    local remaining = DumpRemainingCooldown(entry)
-    local marker = ""
-    if entry.base then
-        if observed == nil then
-            marker = " UNKNOWN"
-        elseif math.abs(observed - entry.base) > 0.1 then
-            marker = " MISMATCH"
-        end
-    end
-    NHA.Msg(string_format("%s %d name=%s", entry.name, entry.id, name or "nil"))
-    NHA.Msg(string_format("  known=%s assumed=%s obs=%s/%sms rem=%s%s", DumpFormat(known),
-        DumpFormat(entry.base), DumpFormat(observed), DumpFormat(observedMs), DumpFormat(remaining), marker))
-    if entry.charges then DumpChargeState(entry.id) end
-end
-
-local function DumpCooldownTracker(key)
-    local tracker = state.cooldowns[key]
-    local now = GetTime()
-    local timeReady = tracker.known and now >= tracker.readyAt
-    local ready = CooldownReady(key)
-    NHA.Msg(string_format("Tracker %s known=%s duration=%s readyAtDelta=%s timeReady=%s ready=%s", key,
-        tostring(tracker.known), DumpFormat(tracker.duration), DumpFormat(tracker.readyAt - now),
-        tostring(timeReady), tostring(ready)))
-    if not tracker.spellReady or not C_Spell or not C_Spell.GetSpellCooldown then return end
-    local ok, info = pcall(C_Spell.GetSpellCooldown, tracker.cooldownSpellID or tracker.spellID)
-    local containerSecret = info ~= nil and issecretvalue(info)
-    NHA.Msg(string_format("  live container=%s secret=%s", ok and "present" or "error", tostring(containerSecret)))
-    if not ok or not info or containerSecret then return end
-    local startOK, start = pcall(function() return info.startTime end)
-    local durationOK, duration = pcall(function() return info.duration end)
-    local startSecret = startOK and start ~= nil and issecretvalue(start)
-    local durationSecret = durationOK and duration ~= nil and issecretvalue(duration)
-    NHA.Msg(string_format("  live start=%s secret=%s duration=%s secret=%s",
-        DumpFormat(startOK and DumpSafeValue(start) or nil), tostring(startSecret),
-        DumpFormat(durationOK and DumpDuration(duration) or nil), tostring(durationSecret)))
-end
-
-local function DumpHeroState()
-    local activeHero, configID
-    if C_ClassTalents then
-        if C_ClassTalents.GetActiveHeroTalentSpec then
-            local ok, value = pcall(C_ClassTalents.GetActiveHeroTalentSpec)
-            if ok then activeHero = DumpSafeValue(value) end
-        end
-        if C_ClassTalents.GetActiveConfigID then
-            local ok, value = pcall(C_ClassTalents.GetActiveConfigID)
-            if ok then configID = DumpSafeValue(value) end
-        end
-    end
-    NHA.Msg(string_format("Hero active=%s config=%s", DumpFormat(activeHero), DumpFormat(configID)))
-    NHA.Msg(string_format("Hero IDs totemic=%d farseer=%d", TOTEMIC_HERO_SPEC_ID, FARSEER_HERO_SPEC_ID))
-end
+local SHAMAN_TRACKER_KEYS = { "rt", "hst", "ul", "ns", "as", "hr", "st" }
+local HERO_IDS_LABEL = string_format("Hero IDs totemic=%d farseer=%d", TOTEMIC_HERO_SPEC_ID, FARSEER_HERO_SPEC_ID)
 
 local function DumpWaveB2State()
     NHA.Msg(string_format("Stormstream: hasStormstream=%s hstStormActive=%s",
         tostring(state.hasStormstream), tostring(state.hstStormActive)))
     NHA.Msg(string_format("Downpour: talented=%s active=%s expire=%s consumed=%s",
         tostring(state.hasDownpourTalent), tostring(state.downpourActive),
-        DumpFormat(state.downpourExpire > 0 and (state.downpourExpire - GetTime()) or 0),
+        NHA.DiagDump.Format(state.downpourExpire > 0 and (state.downpourExpire - GetTime()) or 0),
         tostring(state.downpourConsumedOverride)))
     NHA.Msg(string_format("Shields: esKnown=%s orbit=%s esPresence=%s esActive=%s wsKnown=%s wsPresence=%s wsActive=%s",
         tostring(state.hasEarthShield), tostring(state.hasElementalOrbit), tostring(state.esPresence),
@@ -744,19 +524,16 @@ end
 
 ShamanResto.slashCommands = {
     ["spelldump"] = function()
-        NHA.Msg("--- NHA Shaman spell dump ---")
-        local combatOK, inCombat = pcall(UnitAffectingCombat, "player")
-        if combatOK and DumpSafeValue(inCombat) then NHA.Msg("Combat=YES; rerun out of combat") end
-        for _, entry in ipairs(SPELL_DUMP) do DumpSpell(entry) end
-        DumpHeroState()
-        DumpWaveB2State()
-        for _, key in ipairs({ "rt", "hst", "ul", "ns", "as", "hr", "st" }) do DumpCooldownTracker(key) end
+        NHA.DiagDump.DumpSpells("--- NHA Shaman spell dump ---", SPELL_DUMP, state.cooldowns, SHAMAN_TRACKER_KEYS, function()
+            NHA.DiagDump.DumpHeroState(HERO_IDS_LABEL)
+            DumpWaveB2State()
+        end)
     end,
     ["debug"] = function()
         NHA.Msg("|cffffd700Restoration Shaman Debug:|r")
-        DumpHeroState()
+        NHA.DiagDump.DumpHeroState(HERO_IDS_LABEL)
         DumpWaveB2State()
-        for _, key in ipairs({ "rt", "hst", "ul", "ns", "as", "hr", "st" }) do DumpCooldownTracker(key) end
+        for _, key in ipairs(SHAMAN_TRACKER_KEYS) do NHA.DiagDump.DumpTracker(state.cooldowns, key) end
     end,
     ["nslog"] = function()
         state.nsCastLogEnabled = not state.nsCastLogEnabled
