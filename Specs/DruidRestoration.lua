@@ -211,7 +211,7 @@ local ALERTS = {
         yOffset      = -90,
         defaultSound = "Druid: Nature's Swiftness",
         rank         = 5,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        priority     = NHA.VOICE_PRIO_NORMAL,
     },
     {
         key          = "efflo",

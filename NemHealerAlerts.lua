@@ -141,7 +141,7 @@ end
 -- Source-tagged diagnostics handle; nil until the shared collector registers us at login.
 local NHADiag
 
-local NHA_VERSION = "v12.1.31"
+local NHA_VERSION = "v12.1.32"
 C.NHA_VERSION = NHA_VERSION
 C.IsAccessible = IsAccessible
 C.IndexField = IndexField
@@ -355,6 +355,7 @@ function NHA:RegisterSpec(key, mod)
         end
     end
     local seenAlertKeys = {}
+    local alertByKey = {}
     for _, alert in ipairs(mod.alerts) do
         local alertKey = alert and alert.key
         if type(alertKey) ~= "string" or alertKey == "" then
@@ -368,7 +369,15 @@ function NHA:RegisterSpec(key, mod)
                 :format(tostring(key), alertKey, registeredAlertKeys[alertKey]), 2)
         end
         seenAlertKeys[alertKey] = true
+        alert._activeKey       = alertKey .. "Active"
+        alert._enabledKey      = alertKey .. "Enabled"
+        alert._evidenceKey     = alertKey .. "Evidence"
+        alert._wasActiveKey    = alertKey .. "WasActive"
+        alert._soundEnabledKey = alertKey .. "SoundEnabled"
+        alert._soundNameKey    = alertKey .. "SoundName"
+        alertByKey[alertKey]   = alert
     end
+    mod._alertByKey = alertByKey
     for alertKey in pairs(seenAlertKeys) do registeredAlertKeys[alertKey] = key end
     self.specModules[key] = mod
 end
@@ -887,7 +896,19 @@ NHA.ResolveTimerY = ResolveTimerY
 -- deliberately not a per-spec function: duplicating it into seven modules would desync
 -- from the Enabled checkboxes and force every future alert to be registered twice.
 -- =============================================================
-local function ResolveDisplayWinner()
+local ResolveDisplayWinner
+
+local function OwnerWakeCallback()
+    if NHA.activeModule ~= coreState._ownerMod or coreState.suspendedUntil ~= coreState._ownerDeadline then return end
+    coreState.ownerWake = nil
+    coreState._ownerMod = nil
+    coreState._ownerDeadline = nil
+    coreState.displayKey = ResolveDisplayWinner()
+    if C.DrainPendingVoice then C.DrainPendingVoice() end
+    if NHA._ArmDisplayOnUpdate then NHA._ArmDisplayOnUpdate() end
+end
+
+ResolveDisplayWinner = function()
     local db  = NHA.db
     local mod = NHA.activeModule
     if not db or not mod or not mod.alerts or not mod.state then return nil, nil end
@@ -900,7 +921,7 @@ local function ResolveDisplayWinner()
         local key = alert.key
         -- Both conditions matter: some specs set Active regardless of the enable
         -- checkbox, and a disabled alert must never occupy or block the slot.
-        if state[key .. "Active"] and db[key .. "Enabled"] then
+        if state[alert._activeKey or (key .. "Active")] and db[alert._enabledKey or (key .. "Enabled")] then
             -- A missing rank is a spec bug. Declaration order is the emergency tiebreak,
             -- offset past every authored rank so it can never outrank a real one.
             local rank = alert.rank or (1000 + index)
@@ -920,26 +941,26 @@ local function ResolveDisplayWinner()
     if heldKey then
         if coreState.ownerWake then coreState.ownerWake:Cancel(); coreState.ownerWake = nil end
         coreState.ownerKey, coreState.suspendedUntil = heldKey, nil
+        coreState._ownerMod, coreState._ownerDeadline = nil, nil
         return heldKey, heldRank
     end
     -- Preview exclusions are explicit local facts, never uncertain gameplay evidence.
-    if not coreState.testMode and incumbent and db[incumbent .. "Enabled"] and state[incumbent .. "Evidence"] == nil then
+    local incAlert = incumbent and mod._alertByKey and mod._alertByKey[incumbent]
+    local incEnabledKey = incAlert and incAlert._enabledKey or (incumbent and (incumbent .. "Enabled"))
+    local incEvidenceKey = incAlert and incAlert._evidenceKey or (incumbent and (incumbent .. "Evidence"))
+    if not coreState.testMode and incumbent and db[incEnabledKey] and state[incEvidenceKey] == nil then
         if not coreState.suspendedUntil then
             coreState.ownerKey = incumbent
             coreState.suspendedUntil = GetTime() + 2
-            local deadline, ownerMod = coreState.suspendedUntil, mod
-            coreState.ownerWake = C_Timer.NewTimer(2, function()
-                if NHA.activeModule ~= ownerMod or coreState.suspendedUntil ~= deadline then return end
-                coreState.ownerWake = nil
-                coreState.displayKey = ResolveDisplayWinner()
-                if C.DrainPendingVoice then C.DrainPendingVoice() end
-                if NHA._ArmDisplayOnUpdate then NHA._ArmDisplayOnUpdate() end
-            end)
+            coreState._ownerMod = mod
+            coreState._ownerDeadline = coreState.suspendedUntil
+            coreState.ownerWake = C_Timer.NewTimer(2, OwnerWakeCallback)
         end
         if GetTime() < coreState.suspendedUntil then return nil, nil end
     end
     if coreState.ownerWake then coreState.ownerWake:Cancel(); coreState.ownerWake = nil end
     coreState.ownerKey, coreState.suspendedUntil = bestKey, nil
+    coreState._ownerMod, coreState._ownerDeadline = nil, nil
     return bestKey, bestRank
 end
 
@@ -951,6 +972,7 @@ local function ClearDisplayWinner()
     coreState.singleActive = false
     coreState.displayKey   = nil
     coreState.ownerKey, coreState.suspendedUntil = nil, nil
+    coreState._ownerMod, coreState._ownerDeadline = nil, nil
     C.voiceDefer.armed       = false
     C.voiceDefer.lastWinner  = nil
     for key in pairs(C.voiceDefer.asked) do C.voiceDefer.asked[key] = nil end
@@ -1457,8 +1479,8 @@ local function HideUnprovenAlerts()
     local mod = NHA.activeModule
     if mod and mod.state then
         for _, alert in ipairs(mod.alerts) do
-            mod.state[alert.key .. "Active"] = false
-            mod.state[alert.key .. "Evidence"] = nil
+            mod.state[alert._activeKey or (alert.key .. "Active")] = false
+            mod.state[alert._evidenceKey or (alert.key .. "Evidence")] = nil
         end
     end
     if coreState.singleActive then coreState.displayKey = ResolveDisplayWinner() end
@@ -1490,7 +1512,7 @@ function NHA._evaluateBody()
     if coreState.dead or not deadOK or not IsAccessible(dead) or dead ~= false then
         C.TeardownGameplayAudio()
         ClearDisplayWinner()
-        for _, alert in ipairs(mod.alerts) do mod.state[alert.key .. "Active"] = false end
+        for _, alert in ipairs(mod.alerts) do mod.state[alert._activeKey or (alert.key .. "Active")] = false end
         if NHA.display then
             for _, row in ipairs(NHA.display.alertRows) do
                 NHA._HideRowImmediate(row)
@@ -1502,7 +1524,7 @@ function NHA._evaluateBody()
 
     if coreState.testMode then
         for _, alert in ipairs(mod.alerts) do
-            mod.state[alert.key .. "Active"] = db[alert.key .. "Enabled"] and not alert.noTest
+            mod.state[alert._activeKey or (alert.key .. "Active")] = db[alert._enabledKey or (alert.key .. "Enabled")] and not alert.noTest
         end
         -- Preview uses the same slot selection as live alerts, without playing voice cues.
         if db.singleAlertMode then
@@ -1568,9 +1590,9 @@ function NHA._evaluateBody()
         ClearDisplayWinner()
         if mod.alerts and mod.state then
             for _, alert in ipairs(mod.alerts) do
-                mod.state[alert.key .. "Active"] = false
-                mod.state[alert.key .. "WasActive"] = false
-                mod.state[alert.key .. "Evidence"] = nil
+                mod.state[alert._activeKey or (alert.key .. "Active")] = false
+                mod.state[alert._wasActiveKey or (alert.key .. "WasActive")] = false
+                mod.state[alert._evidenceKey or (alert.key .. "Evidence")] = nil
             end
         end
         if NHA.display then
@@ -1586,7 +1608,7 @@ function NHA._evaluateBody()
         ClearDisplayWinner()
         if mod.alerts and mod.state then
             for _, alert in ipairs(mod.alerts) do
-                mod.state[alert.key .. "Active"] = false
+                mod.state[alert._activeKey or (alert.key .. "Active")] = false
             end
         end
         return
@@ -1695,29 +1717,88 @@ local coreEvents = {
 -- `keep` names keys that survive, for work that is not gameplay state.
 function NHA.CancelModuleWork(mod, keep)
     local work = mod._deferredWork
-    if not (keep and work) then
+    if not work then return end
+    if not keep then
+        for _, slot in pairs(work) do
+            if type(slot) == "table" then
+                slot.pending = false
+                slot.callback = nil
+                slot.generation = (slot.generation or 0) + 1
+            end
+        end
         mod._deferredWork = nil
         return
     end
-    for key in pairs(work) do
-        if not keep[key] then work[key] = nil end
+    for key, slot in pairs(work) do
+        if not keep[key] then
+            if type(slot) == "table" then
+                slot.pending = false
+                slot.callback = nil
+                slot.generation = (slot.generation or 0) + 1
+            end
+            work[key] = nil
+        end
+    end
+end
+
+local function MakeDeferredRunner(mod, slot, gen)
+    return function()
+        local work = mod._deferredWork
+        if NHA.activeModule ~= mod or not work or work[slot.key] ~= slot
+            or not slot.pending or slot.generation ~= gen then
+            return
+        end
+        slot.pending = false
+        work[slot.key] = nil
+        local cb = slot.callback
+        local revision = slot.revision
+        slot.callback = nil
+        local CT = NHA.CooldownTracker
+        local prior = CT.deferredRevision
+        CT.deferredRevision = revision
+        SafeCall(slot.label, cb)
+        CT.deferredRevision = prior
     end
 end
 
 function NHA.DeferForModule(mod, key, delay, callback)
-    mod._deferredWork = mod._deferredWork or {}
-    local work, token = mod._deferredWork, {}
-    local revision = NHA.CooldownTracker.revision or 0
-    work[key] = token
-    C_Timer.After(delay or 0, function()
-        if NHA.activeModule ~= mod or mod._deferredWork ~= work or work[key] ~= token then return end
-        work[key] = nil
-        local CT = NHA.CooldownTracker
-        local prior = CT.deferredRevision
-        CT.deferredRevision = revision
-        SafeCall("Deferred:" .. tostring(key), callback)
-        CT.deferredRevision = prior
-    end)
+    local work = mod._deferredWork
+    if not work then
+        work = {}
+        mod._deferredWork = work
+    end
+    local slots = mod._deferredSlots
+    if not slots then
+        slots = {}
+        mod._deferredSlots = slots
+    end
+    local slot = slots[key]
+    if not slot then
+        slot = {
+            key = key,
+            label = "Deferred:" .. tostring(key),
+            pending = false,
+            generation = 0,
+            runner = nil,
+            runnerGen = -1,
+            callback = nil,
+            revision = 0,
+        }
+        slots[key] = slot
+    elseif slot.pending or work[key] ~= nil then
+        -- A prior timer for this key is still in flight; bump generation so the
+        -- un-cancellable C_Timer.After callback cannot fire early for this replacement.
+        slot.generation = slot.generation + 1
+    end
+    slot.pending = true
+    slot.callback = callback
+    slot.revision = NHA.CooldownTracker.revision or 0
+    work[key] = slot
+    if slot.runnerGen ~= slot.generation or not slot.runner then
+        slot.runnerGen = slot.generation
+        slot.runner = MakeDeferredRunner(mod, slot, slot.generation)
+    end
+    C_Timer.After(delay or 0, slot.runner)
 end
 
 local function DeactivateCurrentModule()

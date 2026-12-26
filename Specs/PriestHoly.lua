@@ -78,7 +78,7 @@ local ALERTS = {
         yOffset      = SERENITY_Y,
         defaultSound = "Priest: Serenity",
         rank         = 3,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        priority     = NHA.VOICE_PRIO_NORMAL,
     },
     {
         key          = "sanctify",
@@ -91,7 +91,7 @@ local ALERTS = {
         yOffset      = SANCTIFY_Y,
         defaultSound = "Priest: Sanctify",
         rank         = 4,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        priority     = NHA.VOICE_PRIO_NORMAL,
     },
     {
         key          = "benediction",

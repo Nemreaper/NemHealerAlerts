@@ -226,7 +226,7 @@ local ALERTS = {
         yOffset      = 90,
         defaultSound = "Evoker: Dream Breath",
         rank         = 6,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        priority     = NHA.VOICE_PRIO_NORMAL,
     },
     {
         key          = "fb",
@@ -240,7 +240,7 @@ local ALERTS = {
         yOffset      = 60,
         defaultSound = "Evoker: Fire Breath",
         rank         = 8,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        priority     = NHA.VOICE_PRIO_LOW,
     },
     {
         key          = "ta",
@@ -254,7 +254,7 @@ local ALERTS = {
         yOffset      = 30,
         defaultSound = "Evoker: Temporal Anomaly",
         rank         = 5,
-        priority     = NHA.VOICE_PRIO_NORMAL,
+        priority     = NHA.VOICE_PRIO_HIGH,
     },
     {
         key          = "tb",
@@ -268,7 +268,7 @@ local ALERTS = {
         yOffset      = 30,
         defaultSound = "Evoker: Temporal Barrier",
         rank         = 5,
-        priority     = NHA.VOICE_PRIO_NORMAL,
+        priority     = NHA.VOICE_PRIO_HIGH,
         trackerKey   = "ta",
         noTest       = true,
     },
@@ -299,7 +299,7 @@ local ALERTS = {
         yOffset      = MERITHRA_Y,
         defaultSound = "Evoker: Merithra's Blessing",
         rank         = 3,
-        priority     = NHA.VOICE_PRIO_NORMAL,
+        priority     = NHA.VOICE_PRIO_HIGH,
         pullMuteExempt = true,
         noTest       = true,
     },
@@ -315,7 +315,7 @@ local ALERTS = {
         yOffset      = REVERSION_Y,
         defaultSound = "Evoker: Reversion",
         rank         = 4,
-        priority     = NHA.VOICE_PRIO_CRITICAL,
+        priority     = NHA.VOICE_PRIO_HIGH,
     },
     {
         key          = "essence",

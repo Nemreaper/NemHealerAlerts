@@ -325,7 +325,7 @@ local ALERTS = {
         defaultSound = "Paladin: Beacon of Virtue",
         noTest       = true,
         rank         = 4,
-        priority     = NHA.VOICE_PRIO_NORMAL,
+        priority     = NHA.VOICE_PRIO_HIGH,
     },
     {
         key          = "hs",
@@ -394,7 +394,7 @@ local ALERTS = {
         defaultSound = "Paladin: Divine Toll",
         noTest       = true,
         rank         = 8,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        priority     = NHA.VOICE_PRIO_NORMAL,
     },
     {
         key          = "armaments",
@@ -405,7 +405,7 @@ local ALERTS = {
         yOffset      = ARMAMENTS_Y,
         defaultSound = "Paladin: Holy Armaments",
         rank         = 9,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        priority     = NHA.VOICE_PRIO_NORMAL,
     },
 }
 

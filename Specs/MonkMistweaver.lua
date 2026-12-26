@@ -174,7 +174,7 @@ local ALERTS = {
         yOffset      = TFT_Y,
         defaultSound = "Monk: Thunder Focus Tea",
         rank         = 1,
-        priority     = NHA.VOICE_PRIO_HIGH,
+        priority     = NHA.VOICE_PRIO_CRITICAL,
     },
     {
         key          = "rmcap",
@@ -188,7 +188,7 @@ local ALERTS = {
         yOffset      = RMCAP_Y,
         defaultSound = "Monk: Renewing Mist",
         rank         = 4,
-        priority     = NHA.VOICE_PRIO_CRITICAL,
+        priority     = NHA.VOICE_PRIO_NORMAL,
     },
 }
 

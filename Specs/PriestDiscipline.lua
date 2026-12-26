@@ -81,7 +81,7 @@ local ALERTS = {
         yOffset      = VS_Y,
         defaultSound = "Priest: Void Shield",
         rank         = 1,
-        priority     = NHA.VOICE_PRIO_NORMAL,
+        priority     = NHA.VOICE_PRIO_HIGH,
         pullMuteExempt = true,
     },
     {
@@ -96,7 +96,7 @@ local ALERTS = {
         yOffset      = PWS_Y,
         defaultSound = "Priest: Power Word Shield",
         rank         = 2,
-        priority     = NHA.VOICE_PRIO_NORMAL,
+        priority     = NHA.VOICE_PRIO_HIGH,
         noTest       = true,  -- shares Void Shield's axis; hidden in test mode so they don't overlap
     },
     {

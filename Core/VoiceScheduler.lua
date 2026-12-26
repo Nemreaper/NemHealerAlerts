@@ -50,22 +50,40 @@ local EFFECT_DURATIONS = {
     ["WaterDrop.ogg"]=0.189,
 }
 
+local clipDurationCache = {}
+local clipDurationLocale = nil
+
 local function GetVoiceClipDuration(path, locale)
+    local effectiveLocale = locale or (L.GetLocale and L:GetLocale()) or "enUS"
     if type(path) == "string" then
-        local normalized = path:gsub("/", "\\")
+        if effectiveLocale ~= clipDurationLocale then
+            wipe(clipDurationCache)
+            clipDurationLocale = effectiveLocale
+        end
+        local cached = clipDurationCache[path]
+        if cached ~= nil then return cached end
+    end
+    local dur
+    if type(path) == "string" then
+        local normalized = path:find("/", 1, true) and path:gsub("/", "\\") or path
         if normalized:find("\\", 1, true) and normalized:sub(1, #NHA_MEDIA) ~= NHA_MEDIA
             and normalized:sub(1, #NHA_FOREVER_MEDIA) ~= NHA_FOREVER_MEDIA then
-            return VOICE_CUE_DURATION_GUESS
+            dur = VOICE_CUE_DURATION_GUESS
         end
     end
-    local filename = type(path) == "string" and path:match("([^/\\]+)$")
-    locale = locale or (L.GetLocale and L:GetLocale()) or "enUS"
-    local localized = VOICE_CLIP_DURATIONS[locale]
-    local english = VOICE_CLIP_DURATIONS.enUS or VOICE_CLIP_DURATIONS
-    return (filename and localized and localized[filename])
-        or (filename and english and english[filename])
-        or (filename and EFFECT_DURATIONS[filename])
-        or VOICE_CUE_DURATION_GUESS
+    if not dur then
+        local filename = type(path) == "string" and path:match("([^/\\]+)$")
+        local localized = VOICE_CLIP_DURATIONS[effectiveLocale]
+        local english = VOICE_CLIP_DURATIONS.enUS or VOICE_CLIP_DURATIONS
+        dur = (filename and localized and localized[filename])
+            or (filename and english and english[filename])
+            or (filename and EFFECT_DURATIONS[filename])
+            or VOICE_CUE_DURATION_GUESS
+    end
+    if type(path) == "string" then
+        clipDurationCache[path] = dur
+    end
+    return dur
 end
 NHA.GetVoiceClipDuration = GetVoiceClipDuration
 -- Visual rank never bypasses successful-start admission.
@@ -83,6 +101,39 @@ local voice = {
     generation      = 0,
 }
 
+local episodePool = {}
+local episodePoolN = 0
+
+local function AcquireEpisode()
+    if episodePoolN > 0 then
+        local ep = episodePool[episodePoolN]
+        episodePool[episodePoolN] = nil
+        episodePoolN = episodePoolN - 1
+        return ep
+    end
+    return {}
+end
+
+local function ReleaseEpisode(episodes, key)
+    local ep = episodes[key]
+    if ep then
+        episodes[key] = nil
+        ep.pending = nil
+        ep.announced = nil
+        ep.pullMuted = nil
+        ep.epoch = nil
+        ep.actionable = nil
+        episodePoolN = episodePoolN + 1
+        episodePool[episodePoolN] = ep
+    end
+end
+
+local function ReleaseAllEpisodes(episodes)
+    for key in pairs(episodes) do
+        ReleaseEpisode(episodes, key)
+    end
+end
+
 -- Both modes defer requests until evaluation succeeds. Observed edges, pending intent,
 -- visual ownership and successful announcements are separate; UNKNOWN never rearms speech.
 local voiceDefer = {
@@ -93,6 +144,9 @@ local voiceDefer = {
     pullMuted       = {},
     allowed         = false,
     tieBreakYielded = false,
+    generation      = 0,
+    _wakeGen        = nil,
+    _wakeMod        = nil,
 }
 
 -- E1 pull-mute + E14 cross-addon voice coordination grouped in one table to stay
@@ -171,7 +225,7 @@ function VoiceCoord.CapturePullReadyState()
         local key = alert.key
         local tracker = VoiceCoord.ResolveTracker(mod, alert)
         if not VoiceCoord.IsPullMuteExempt(mod, alert, tracker) then
-            local alreadyReady = mod.state[key .. "Active"] == true
+            local alreadyReady = mod.state[alert._activeKey or (key .. "Active")] == true
                 or VoiceCoord.IsTrackerProvenReadyPrePull(tracker, now)
             if alreadyReady then
                 voiceDefer.pullMuted[key] = true
@@ -351,29 +405,42 @@ end
 -- Specs may opt one alert into a longer-lived playback gate. A nil result preserves the
 -- normal core behavior; an explicit false suppresses both stacked requests and Single
 -- Alert Mode handoffs. Errors fail closed so a broken gate cannot create an audio loop.
-local function _moduleAllowsAlertSound(alertKey)
+local function _moduleAllowsAlertSound(alertKey, alert)
     local mod = NHA.activeModule
     if not mod or not mod.CanPlayAlertSound then return true end
-    local ok, allowed = SafeCall(
-        "CanPlayAlertSound:" .. tostring(alertKey), mod.CanPlayAlertSound, mod, alertKey)
+    local label = alert and alert._canPlayLabel
+    if not label then
+        label = "CanPlayAlertSound:" .. tostring(alertKey)
+        if alert then alert._canPlayLabel = label end
+    end
+    local ok, allowed = SafeCall(label, mod.CanPlayAlertSound, mod, alertKey)
     if not ok then return false end
     return allowed ~= false
 end
 
-local function _moduleAlertSoundPlayed(alertKey)
+local function _moduleAlertSoundPlayed(alertKey, alert)
     local mod = NHA.activeModule
     if not mod or not mod.OnAlertSoundPlayed then return end
-    SafeCall("OnAlertSoundPlayed:" .. tostring(alertKey), mod.OnAlertSoundPlayed, mod, alertKey)
+    local label = alert and alert._playedLabel
+    if not label then
+        label = "OnAlertSoundPlayed:" .. tostring(alertKey)
+        if alert then alert._playedLabel = label end
+    end
+    SafeCall(label, mod.OnAlertSoundPlayed, mod, alertKey)
 end
 
-local function _playAlertSoundNow(db, alertKey, rank)
-    local enabledKey = alertKey .. "SoundEnabled"
-    local nameKey    = alertKey .. "SoundName"
+local function _playAlertSoundNow(db, alertKey, rank, alert)
+    if not alert then
+        local mod = NHA.activeModule
+        alert = mod and mod._alertByKey and mod._alertByKey[alertKey]
+    end
+    local enabledKey = (alert and alert._soundEnabledKey) or (alertKey .. "SoundEnabled")
+    local nameKey    = (alert and alert._soundNameKey) or (alertKey .. "SoundName")
     if not db[enabledKey] then
         if NHA.Diag then NHA.Diag:Log("snd", "%s suppressed (sound disabled)", tostring(alertKey)) end
         return false
     end
-    if not _moduleAllowsAlertSound(alertKey) then
+    if not _moduleAllowsAlertSound(alertKey, alert) then
         if NHA.Diag then NHA.Diag:Log("snd", "%s suppressed (audio epoch already announced)", tostring(alertKey)) end
         return false
     end
@@ -386,7 +453,7 @@ local function _playAlertSoundNow(db, alertKey, rank)
     if NHA.Diag then NHA.Diag:Log("snd", "%s plays '%s'", tostring(alertKey), tostring(soundName)) end
     if _voiceIsCueName(soundName) and (db.voiceEnabled == false or VoiceCoord.IsSoloWorldMuted()) then return false end
     local played, deadline = _voiceTryPlay(path, alertKey, _voicePriorityFor(alertKey), rank)
-    if played then _moduleAlertSoundPlayed(alertKey) end
+    if played then _moduleAlertSoundPlayed(alertKey, alert) end
     return played, deadline
 end
 
@@ -406,6 +473,8 @@ end
 local function CancelVoiceWake()
     if voiceDefer.wake then voiceDefer.wake:Cancel(); voiceDefer.wake = nil end
     voiceDefer.wakeAt = nil
+    voiceDefer._wakeGen = nil
+    voiceDefer._wakeMod = nil
     voiceDefer.generation = (voiceDefer.generation or 0) + 1
 end
 
@@ -413,7 +482,7 @@ local function TeardownGameplayAudio()
     CancelVoiceWake()
     voiceDefer.allowed = false
     voiceDefer.tieBreakYielded = false
-    wipe(voiceDefer.episodes)
+    ReleaseAllEpisodes(voiceDefer.episodes)
     wipe(voiceDefer.asked)
     wipe(voiceDefer.pullMuted)
     wipe(VoiceCoord.tieBreakYielded)
@@ -433,13 +502,20 @@ function NHA._ResetAudioAndCoreForTest(opts)
         for k in pairs(dst) do dst[k] = nil end
         for k, v in pairs(src) do dst[k] = v end
     end
+    local function copyEpisodes(src)
+        local out = {}
+        for k, v in pairs(src) do
+            out[k] = type(v) == "table" and copyShallow(v) or v
+        end
+        return out
+    end
     local snapshot = {
         restore = true,
         voice = copyShallow(voice),
         perAlertLast = copyShallow(voice.perAlertLast),
         voiceDefer = copyShallow(voiceDefer),
         asked = copyShallow(voiceDefer.asked),
-        episodes = copyShallow(voiceDefer.episodes),
+        episodes = copyEpisodes(voiceDefer.episodes),
         pullMuted = copyShallow(voiceDefer.pullMuted),
         reservations = copyShallow(VoiceCoord.reservations),
         tieBreakYielded = copyShallow(VoiceCoord.tieBreakYielded),
@@ -447,12 +523,14 @@ function NHA._ResetAudioAndCoreForTest(opts)
         evaluatePending = C.GetEvaluatePending(),
         evaluateGeneration = C.GetEvaluateGeneration(),
     }
+    wipe(episodePool)
+    episodePoolN = 0
     if type(opts) == "table" and opts.restore then
         restoreInto(voice, opts.voice or {})
         voice.perAlertLast = copyShallow(opts.perAlertLast or {})
         restoreInto(voiceDefer, opts.voiceDefer or {})
         voiceDefer.asked = copyShallow(opts.asked or {})
-        voiceDefer.episodes = copyShallow(opts.episodes or {})
+        voiceDefer.episodes = copyEpisodes(opts.episodes or {})
         voiceDefer.pullMuted = copyShallow(opts.pullMuted or {})
         restoreInto(VoiceCoord.reservations, opts.reservations or {})
         restoreInto(VoiceCoord.tieBreakYielded, opts.tieBreakYielded or {})
@@ -529,13 +607,14 @@ function VoiceCoord.HighestPendingPriority()
     for _, alert in ipairs(_voiceOrderedAlerts(mod)) do
         local key, episode = alert.key, voiceDefer.episodes[alert.key]
         if episode and episode.pending and not episode.announced and episode.actionable
-            and mod.state[key .. "Active"] == true and db[key .. "Enabled"]
-            and db[key .. "SoundEnabled"]
+            and mod.state[alert._activeKey or (key .. "Active")] == true
+            and db[alert._enabledKey or (key .. "Enabled")]
+            and db[alert._soundEnabledKey or (key .. "SoundEnabled")]
             and (not db.singleAlertMode or key == coreState.displayKey) then
-            local soundName = db[key .. "SoundName"]
+            local soundName = db[alert._soundNameKey or (key .. "SoundName")]
             if GetSoundPath(soundName)
                 and not (_voiceIsCueName(soundName) and (db.voiceEnabled == false or VoiceCoord.IsSoloWorldMuted()))
-                and _moduleAllowsAlertSound(key) then
+                and _moduleAllowsAlertSound(key, alert) then
                 return alert.priority or VOICE_PRIO_NORMAL
             end
         end
@@ -564,7 +643,14 @@ function NHA:GetManagedVoiceStateV1()
     }
 end
 
-local function DrainPendingVoice()
+local DrainPendingVoice
+
+local function VoiceWakeCallback()
+    if voiceDefer._wakeGen ~= voiceDefer.generation or NHA.activeModule ~= voiceDefer._wakeMod then return end
+    DrainPendingVoice()
+end
+
+DrainPendingVoice = function()
     CancelVoiceWake()
     local db, mod = NHA.db, NHA.activeModule
     if not voiceDefer.allowed or not db or not db.enabled or not mod or coreState.dead or coreState.testMode then return end
@@ -572,20 +658,19 @@ local function DrainPendingVoice()
     for _, alert in ipairs(_voiceOrderedAlerts(mod)) do
         local key, episode = alert.key, voiceDefer.episodes[alert.key]
         if episode and episode.pending and not episode.announced and episode.actionable
-            and mod.state[key .. "Active"] == true and db[key .. "Enabled"]
+            and mod.state[alert._activeKey or (key .. "Active")] == true
+            and db[alert._enabledKey or (key .. "Enabled")]
             and (not db.singleAlertMode or key == coreState.displayKey) then
-            local played, deadline = _playAlertSoundNow(db, key, db.singleAlertMode and alert.rank or nil)
+            local played, deadline = _playAlertSoundNow(db, key, db.singleAlertMode and alert.rank or nil, alert)
             if played then episode.announced, episode.pending = true, false
             elseif deadline and (not earliest or deadline < earliest) then earliest = deadline end
         end
     end
     if earliest then
-        local generation = voiceDefer.generation
+        voiceDefer._wakeGen = voiceDefer.generation
+        voiceDefer._wakeMod = mod
         voiceDefer.wakeAt = earliest
-        voiceDefer.wake = C_Timer.NewTimer(math_max(0, earliest - GetTime()), function()
-            if generation ~= voiceDefer.generation or NHA.activeModule ~= mod then return end
-            DrainPendingVoice()
-        end)
+        voiceDefer.wake = C_Timer.NewTimer(math_max(0, earliest - GetTime()), VoiceWakeCallback)
     end
 end
 
@@ -595,7 +680,7 @@ local function FlushDeferredVoice(winnerKey, winnerRank)
     local episodes, asked, pullMuted = voiceDefer.episodes, voiceDefer.asked, voiceDefer.pullMuted
     for _, alert in ipairs(mod.alerts) do
         local key = alert.key
-        local ready = mod.state[key .. "Evidence"]
+        local ready = mod.state[alert._evidenceKey or (key .. "Evidence")]
         local epoch
         if mod.GetAlertSoundEpoch then
             local ok, value = SafeCall("GetAlertSoundEpoch", mod.GetAlertSoundEpoch, mod, key)
@@ -604,22 +689,31 @@ local function FlushDeferredVoice(winnerKey, winnerRank)
         local prior = episodes[key]
         local newEpoch = prior and prior.epoch ~= epoch
         if newEpoch then
-            episodes[key] = nil
+            ReleaseEpisode(episodes, key)
             pullMuted[key] = nil
         end
-        if mod.state[key .. "Active"] then ready = true end
-        if not db[key .. "Enabled"] then ready = false end
+        if mod.state[alert._activeKey or (key .. "Active")] then ready = true end
+        if not db[alert._enabledKey or (key .. "Enabled")] then ready = false end
         if ready == false then
-            episodes[key] = nil
+            ReleaseEpisode(episodes, key)
             pullMuted[key] = nil
         else
             local episode = episodes[key]
             if ready == true and not episode then
+                episode = AcquireEpisode()
                 if pullMuted[key] and not newEpoch then
-                    episode = { pending = false, announced = true, pullMuted = true, epoch = epoch }
+                    episode.pending = false
+                    episode.announced = true
+                    episode.pullMuted = true
+                    episode.epoch = epoch
+                    episode.actionable = nil
                     pullMuted[key] = nil
                 else
-                    episode = { pending = newEpoch or db.singleAlertMode or asked[key] == true, epoch = epoch }
+                    episode.pending = newEpoch or db.singleAlertMode or asked[key] == true
+                    episode.announced = nil
+                    episode.pullMuted = nil
+                    episode.epoch = epoch
+                    episode.actionable = nil
                 end
                 episodes[key] = episode
             end

@@ -2,6 +2,14 @@
 
 ---
 
+## v12.1.32 — December 25, 2026
+
+### Spec Priority, HUD Preview & Hot-Path Performance
+
+- **Restored monotonic voice-tier vs visual-rank alignment across all 7 healer specs.** Aligned voice urgency tiers with visual alert ranking so higher-priority healer alerts consistently carry matching or higher voice priority.
+- **Refined `NemFramework` Live HUD Preview header layout.** Moved the Live HUD Preview alert-name pill into the top header strip and trimmed the redundant `Live HUD · ` prefix from the preview summary when focused.
+- **Eliminated combat GC churn on core and diagnostic hot paths.** Pooled allocations in `DeferForModule`, `ResolveDisplayWinner`, `VoiceScheduler`, and `NemDiagnostics` to keep combat frame times clean.
+
 ## v12.1.31 — December 25, 2026
 
 ### Core Architecture & Aura Tracking
