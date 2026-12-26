@@ -141,7 +141,7 @@ end
 -- Source-tagged diagnostics handle; nil until the shared collector registers us at login.
 local NHADiag
 
-local NHA_VERSION = "v12.1.32"
+local NHA_VERSION = "v12.1.33"
 C.NHA_VERSION = NHA_VERSION
 C.IsAccessible = IsAccessible
 C.IndexField = IndexField

@@ -2,6 +2,13 @@
 
 ---
 
+## v12.1.33 — December 26, 2026
+
+### AddOn List Icon & Tooling Validation
+
+- **Wired miniature hex-only AddOn List icon.** Added `Media/addon-icon.tga` and pointed both Retail and WoW Forever `IconTexture` headers at it while keeping existing logo assets intact.
+- **Hardened locale extraction and IconTexture packaging checks.** Fixed the `enUS` locale builder regex (`build_enus_locale.py`) to ignore concatenated diagnostic labels, and added TOC `IconTexture` existence and archive packaging validation checks.
+
 ## v12.1.32 — December 25, 2026
 
 ### Spec Priority, HUD Preview & Hot-Path Performance
